@@ -219,10 +219,11 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
 
   if (!node) return null;
 
+  // `nokey` stops React Flow taking keys typed here. It misses the code editor, and swallowed its spaces.
   return (
     <aside
       aria-label={`Configure ${node.name}`}
-      className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-line bg-surface sm:w-80 lg:relative lg:flex-shrink-0"
+      className="nokey absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-line bg-surface sm:w-80 lg:relative lg:flex-shrink-0"
     >
       {/* Header */}
       <div className="flex h-12 flex-shrink-0 items-center gap-2.5 border-b border-line px-4">
@@ -443,7 +444,7 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
               <Input
                 value={cfg.to || ''}
                 onChange={(v) => update('to', v)}
-                placeholder="ops@yourstore.in"
+                placeholder="ops@yourstore.com"
               />
             </Field>
             <Field label="Subject">
