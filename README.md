@@ -2,7 +2,7 @@
 
 > **In transition.** This repo is becoming a multi-tenant automation platform for Indian businesses. The plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md). `apps/` still holds the original prototype described below; `packages/` holds the new foundation.
 >
-> **Do not expose the prototype to untrusted users.** It has no login, and its code sandbox is not a security boundary.
+> **Do not open sign-ups to people you don’t trust.** Accounts keep each user’s pipelines private through the API, but any signed-in user can run JavaScript in the server, and that sandbox is not a security boundary. Set `SIGNUPS_ENABLED=false` once you have your own account.
 
 A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto a canvas, wire them together, deploy, and trigger your workflow with an HTTP request — with versioning, rollbacks, live execution logs, run history, and exportable standalone scripts.
 
@@ -88,6 +88,7 @@ pnpm install
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.local.example apps/web/.env.local
 pnpm infra:up                              # Postgres + Redis
+# put a value in BETTER_AUTH_SECRET in apps/api/.env (the file says how)
 pnpm --filter @app/api prisma:push         # prototype database
 pnpm dev                                   # web on :3000, api on :4000
 ```
@@ -111,19 +112,29 @@ Open **http://localhost:3000** and start building.
 DATABASE_URL="postgresql://pipedream:pipedream@localhost:5432/pipedream"
 REDIS_URL="redis://localhost:6379"
 PORT=4000
-CLIENT_URL="http://localhost:3000"
+CLIENT_URL="http://localhost:3000"          # the exact address people open; login fails on any other
 NODE_ENV="development"
+BETTER_AUTH_SECRET="at least 32 random characters"
+SIGNUPS_ENABLED="true"
+```
+
+Pipelines made before accounts existed have no owner, so nobody sees them. After signing up, claim them:
+
+```bash
+pnpm --filter @app/api claim-pipelines you@example.com
 ```
 
 ### Client (`apps/web/.env.local`)
 
-Set the API base URL (see `apps/web/.env.local.example`) to point at the server, e.g. `http://localhost:4000`.
+Set the API base URL (see `apps/web/.env.local.example`) to point at the server, e.g. `http://localhost:4000`. The browser calls the website’s own address and Next.js forwards to the API, so the login cookie stays on one domain. Live logs connect to the API directly, with a one-minute ticket.
 
 ---
 
 ## API Reference
 
 Base URL: `http://localhost:4000`
+
+Everything except `/webhook` and `/health` needs a session cookie. Accounts are handled by [Better Auth](https://better-auth.com) under `/api/auth`.
 
 ### Pipelines
 

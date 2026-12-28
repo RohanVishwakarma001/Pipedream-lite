@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import useSWR from 'swr';
 import { motion, MotionConfig } from 'framer-motion';
-import { LayoutList, Menu, PanelLeft, Plus, Search, type LucideIcon } from 'lucide-react';
+import { LayoutList, LogOut, Menu, PanelLeft, Plus, Search, type LucideIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { PANEL } from '@/lib/motion';
+import { logOut, useUser } from '@/lib/auth';
 import type { Pipeline } from '@/types';
 import { Button, Kbd, PulseDot, SlidingPill, useModKey } from '@/components/motion-primitives';
+import { Mark } from '@/components/ui/Mark';
 import { Modal } from '@/components/ui/Modal';
 import { CommandPalette } from './CommandPalette';
 import { CommandProvider, useCommand } from './command-context';
@@ -22,23 +24,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Shell>{children}</Shell>
       </CommandProvider>
     </MotionConfig>
-  );
-}
-
-function Mark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" aria-hidden className={cn('h-6 w-6 flex-shrink-0', className)}>
-      <rect width="32" height="32" rx="8" fill="#FAFAFA" />
-      <path
-        d="M9 10h4c5 0 5 12 10 12"
-        fill="none"
-        stroke="#09090B"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-      />
-      <circle cx="9" cy="10" r="3" fill="#09090B" />
-      <circle cx="23" cy="22" r="3" fill="#10B981" />
-    </svg>
   );
 }
 
@@ -246,6 +231,41 @@ function SidebarNav({
           </div>
         )}
       </nav>
+
+      <AccountRow rail={rail} />
+    </div>
+  );
+}
+
+function AccountRow({ rail }: { rail: boolean }) {
+  const user = useUser();
+  const [failed, setFailed] = useState(false);
+  if (!user) return null;
+
+  return (
+    <div
+      className={cn(
+        'flex flex-shrink-0 items-center gap-2.5 border-t border-line p-2',
+        rail && 'justify-center'
+      )}
+    >
+      {!rail && (
+        <div className="min-w-0 flex-1 pl-2">
+          <div className="truncate text-sm">{user.name || user.email}</div>
+          <div className={cn('truncate text-2xs', failed ? 'text-failed-soft' : 'text-faint')}>
+            {failed ? 'Couldn’t log out. Try again.' : user.email}
+          </div>
+        </div>
+      )}
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Log out"
+        title={rail ? `Log out ${user.email}` : 'Log out'}
+        onClick={() => logOut().catch(() => setFailed(true))}
+      >
+        <LogOut className="h-3.5 w-3.5" />
+      </Button>
     </div>
   );
 }

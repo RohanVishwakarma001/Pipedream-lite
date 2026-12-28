@@ -143,6 +143,40 @@ function CodeEditor({
   );
 }
 
+/** One "Name: value" per line. Keeps its own text, so half-typed lines aren't lost. */
+function HeadersInput({
+  value,
+  onChange,
+}: {
+  value?: Record<string, string>;
+  onChange: (v: Record<string, string>) => void;
+}) {
+  const [text, setText] = useState(() =>
+    Object.entries(value ?? {})
+      .map(([k, v]) => `${k}: ${v}`)
+      .join('\n')
+  );
+  return (
+    <textarea
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const headers: Record<string, string> = {};
+        for (const line of e.target.value.split('\n')) {
+          const at = line.indexOf(':');
+          const name = line.slice(0, at).trim();
+          if (at > 0 && name) headers[name] = line.slice(at + 1).trim();
+        }
+        onChange(headers);
+      }}
+      placeholder="Authorization: Bearer your-token"
+      rows={2}
+      spellCheck={false}
+      className="field resize-none font-mono text-xs"
+    />
+  );
+}
+
 const HTTP_METHODS = [
   { value: 'GET', label: 'GET' },
   { value: 'POST', label: 'POST' },
@@ -255,6 +289,13 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
                 value={cfg.url || ''}
                 onChange={(v) => update('url', v)}
                 placeholder="https://apiv2.shiprocket.in/v1/external/orders/create/adhoc"
+              />
+            </Field>
+            <Field label="Headers, one per line">
+              <HeadersInput
+                key={node.id}
+                value={node.config.headers}
+                onChange={(v) => update('headers', v)}
               />
             </Field>
             <Field label="Request body (JSON)">

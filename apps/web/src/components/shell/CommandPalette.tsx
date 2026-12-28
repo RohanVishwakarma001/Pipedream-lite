@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { LayoutList, PanelLeft, Plus, Search, Workflow } from 'lucide-react';
+import { LayoutList, LogOut, PanelLeft, Plus, Search, Workflow } from 'lucide-react';
 import type { Pipeline } from '@/types';
+import { logOut } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { SPRING } from '@/lib/motion';
 import { Modal } from '@/components/ui/Modal';
@@ -64,6 +65,7 @@ function PaletteBody({
         run: () => router.push(`/pipelines/${p.id}`),
       })),
       { id: 'view-sidebar', group: 'View', label: 'Toggle sidebar', icon: PanelLeft, run: onToggleSidebar },
+      { id: 'log-out', group: 'Account', label: 'Log out', icon: LogOut, run: () => void logOut().catch(() => {}) },
     ];
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(
