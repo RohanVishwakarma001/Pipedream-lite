@@ -6,6 +6,10 @@
 
 A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto a canvas, wire them together, deploy, and trigger your workflow with an HTTP request — with versioning, rollbacks, live execution logs, run history, and exportable standalone scripts.
 
+[![The pipeline editor after a successful run](apps/web/public/docs/editor-run.webp)](apps/web/public/docs/demo.mp4)
+
+**[Watch the demo](apps/web/public/docs/demo.mp4)** (1 min 22 s, no sound). The full documentation is at `/docs` in the app.
+
 > Project 02 of 05 from the *DevTools Blueprint* portfolio series.
 
 ---
