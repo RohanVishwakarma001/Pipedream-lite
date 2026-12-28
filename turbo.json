@@ -1,0 +1,16 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "generate": { "cache": false },
+    "build": {
+      "dependsOn": ["^build", "generate"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
+      "env": ["NEXT_PUBLIC_*"]
+    },
+    "typecheck": { "dependsOn": ["generate"] },
+    "lint": {},
+    "test": { "env": ["TEST_QUEUE_URL"] },
+    "dev": { "cache": false, "persistent": true, "dependsOn": ["generate"] }
+  }
+}

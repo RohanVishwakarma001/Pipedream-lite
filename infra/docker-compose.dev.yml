@@ -1,0 +1,38 @@
+name: pipedream-lite
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pipedream
+      POSTGRES_PASSWORD: pipedream
+      POSTGRES_DB: pipedream # used by the Prisma prototype in apps/api
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres17_data:/var/lib/postgresql/data
+      # Creates the separate "automation" database that packages/db uses.
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pipedream']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    # noeviction: any other policy can silently delete queued jobs.
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres17_data:
+  redis_data:

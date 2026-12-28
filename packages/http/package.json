@@ -1,0 +1,24 @@
+{
+  "name": "@app/http",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/core": "workspace:*",
+    "ipaddr.js": "^2.5.0",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

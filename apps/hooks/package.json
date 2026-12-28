@@ -1,0 +1,31 @@
+{
+  "name": "@app/hooks",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@app/config": "workspace:*",
+    "@app/core": "workspace:*",
+    "@app/crypto": "workspace:*",
+    "@app/db": "workspace:*",
+    "@app/engine": "workspace:*",
+    "@app/integrations": "workspace:*",
+    "express": "^5.3.0",
+    "pino": "^10.4.0",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0",
+    "vitest": "^5.1.2",
+    "@types/express": "^5.0.6",
+    "drizzle-orm": "^0.45.4"
+  }
+}
