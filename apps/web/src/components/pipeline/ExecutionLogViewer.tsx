@@ -1,135 +1,81 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Clock, CheckCircle2, XCircle, SkipForward, Loader2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { formatDuration } from '@/lib/utils';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ChevronDown } from 'lucide-react';
+import { cn, formatDuration } from '@/lib/utils';
+import { PANEL } from '@/lib/motion';
+import { Collapse, CopyButton } from '@/components/motion-primitives';
+import { JsonViewer } from '@/components/ui/JsonViewer';
+import { NodeGlyph } from '@/components/ui/Monogram';
+import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { NodeExecution } from '@/types';
 
-const statusConfig = {
-  SUCCESS: { icon: CheckCircle2, color: 'text-emerald-400', bg: 'bg-emerald-400/10 border-emerald-400/20' },
-  FAILED: { icon: XCircle, color: 'text-red-400', bg: 'bg-red-400/10 border-red-400/20' },
-  RUNNING: { icon: Loader2, color: 'text-blue-400', bg: 'bg-blue-400/10 border-blue-400/20' },
-  SKIPPED: { icon: SkipForward, color: 'text-gray-500', bg: 'bg-gray-500/10 border-gray-500/20' },
-  PENDING: { icon: Clock, color: 'text-gray-500', bg: 'bg-gray-500/10 border-gray-500/20' },
-};
-
-function JsonViewer({ data, depth = 0 }: { data: unknown; depth?: number }) {
-  const [collapsed, setCollapsed] = useState(depth > 1);
-
-  if (data === null || data === undefined)
-    return <span className="text-gray-500">null</span>;
-  if (typeof data === 'boolean')
-    return <span className={data ? 'text-emerald-400' : 'text-red-400'}>{String(data)}</span>;
-  if (typeof data === 'number')
-    return <span className="text-blue-400">{data}</span>;
-  if (typeof data === 'string')
-    return <span className="text-amber-300">&quot;{data}&quot;</span>;
-
-  if (Array.isArray(data)) {
-    if (data.length === 0) return <span className="text-gray-400">[]</span>;
-    return (
-      <span>
-        <button onClick={() => setCollapsed(!collapsed)} className="text-gray-400 hover:text-white">
-          {collapsed ? <ChevronRight className="w-3 h-3 inline" /> : <ChevronDown className="w-3 h-3 inline" />}
-          {' '}[{data.length}]
-        </button>
-        {!collapsed && (
-          <div className="ml-3 border-l border-gray-700 pl-2 space-y-0.5 mt-0.5">
-            {data.map((item, i) => (
-              <div key={i} className="flex gap-1">
-                <span className="text-gray-600 select-none">{i}:</span>
-                <JsonViewer data={item} depth={depth + 1} />
-              </div>
-            ))}
-          </div>
-        )}
-      </span>
-    );
-  }
-
-  if (typeof data === 'object') {
-    const entries = Object.entries(data as Record<string, unknown>);
-    if (entries.length === 0) return <span className="text-gray-400">{'{}'}</span>;
-    return (
-      <span>
-        <button onClick={() => setCollapsed(!collapsed)} className="text-gray-400 hover:text-white">
-          {collapsed ? <ChevronRight className="w-3 h-3 inline" /> : <ChevronDown className="w-3 h-3 inline" />}
-          {' '}{'{'}…{'}'}
-        </button>
-        {!collapsed && (
-          <div className="ml-3 border-l border-gray-700 pl-2 space-y-0.5 mt-0.5">
-            {entries.map(([k, v]) => (
-              <div key={k} className="flex gap-1 flex-wrap">
-                <span className="text-purple-400">&quot;{k}&quot;</span>
-                <span className="text-gray-500">:</span>
-                <JsonViewer data={v} depth={depth + 1} />
-              </div>
-            ))}
-          </div>
-        )}
-      </span>
-    );
-  }
-
-  return <span className="text-gray-300">{String(data)}</span>;
+function Payload({ label, data }: { label: string; data: unknown }) {
+  return (
+    <div>
+      <div className="flex h-7 items-center justify-between text-2xs text-faint">
+        {label}
+        <CopyButton text={JSON.stringify(data, null, 2) ?? 'null'} label={`Copy ${label.toLowerCase()}`} />
+      </div>
+      <div className="data overflow-x-auto rounded-lg border border-line bg-well p-2.5 text-2xs leading-5">
+        <JsonViewer data={data} />
+      </div>
+    </div>
+  );
 }
 
 function NodeExecutionRow({ exec }: { exec: NodeExecution }) {
   const [expanded, setExpanded] = useState(false);
-  const cfg = statusConfig[exec.status] || statusConfig.PENDING;
-  const Icon = cfg.icon;
 
   return (
-    <div className={cn('rounded-lg border', cfg.bg)}>
+    <motion.li
+      layout="position"
+      initial={{ opacity: 0, x: 24 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0 }}
+      transition={PANEL}
+      className="border-b border-line last:border-b-0"
+    >
       <button
+        type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-3 p-3 text-left hover:bg-white/5 transition-colors rounded-lg"
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left transition-colors duration-150 ease-swift hover:bg-white/[0.03] focus-visible:-outline-offset-2"
       >
-        <Icon className={cn('w-4 h-4 flex-shrink-0', cfg.color, exec.status === 'RUNNING' && 'animate-spin')} />
-        <div className="flex-1 min-w-0">
-          <div className="text-xs font-medium text-white">{exec.nodeName}</div>
-          <div className="text-[10px] text-gray-500 capitalize">{exec.nodeType.replace(/_/g, ' ')}</div>
-        </div>
-        {exec.durationMs != null && (
-          <span className="text-[10px] text-gray-500 flex-shrink-0">
-            {formatDuration(exec.durationMs)}
-          </span>
-        )}
-        {(exec.input !== undefined || exec.output !== undefined) && (
-          <ChevronDown
-            className={cn('w-3 h-3 text-gray-500 transition-transform', expanded && 'rotate-180')}
-          />
-        )}
+        <NodeGlyph type={exec.nodeType} hints={[exec.nodeName]} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm">{exec.nodeName}</span>
+          {exec.durationMs != null && (
+            <span className="data block text-2xs text-faint">
+              {exec.durationMs === 0 ? '<1ms' : formatDuration(exec.durationMs)}
+            </span>
+          )}
+        </span>
+        <StatusBadge status={exec.status} />
+        <ChevronDown
+          className={cn(
+            'h-3.5 w-3.5 flex-shrink-0 text-faint transition-transform duration-200 ease-swift',
+            expanded && 'rotate-180'
+          )}
+        />
       </button>
 
-      {expanded && (
-        <div className="px-3 pb-3 space-y-2">
+      <Collapse open={expanded}>
+        <div className="space-y-2 px-4 pb-4">
           {exec.error && (
-            <div className="rounded bg-red-500/10 border border-red-500/20 p-2">
-              <div className="text-[10px] font-semibold text-red-400 mb-1">Error</div>
-              <div className="font-mono text-[10px] text-red-300">{exec.error}</div>
+            <div className="rounded-lg border border-failed/30 bg-failed/10 p-2.5">
+              <div className="text-xs font-medium text-failed-soft">Error</div>
+              <div className="mt-1 break-words font-mono text-2xs text-failed-soft">{exec.error}</div>
             </div>
           )}
-          {exec.input !== undefined && (
-            <div>
-              <div className="text-[10px] font-semibold text-gray-400 mb-1">Input</div>
-              <div className="font-mono text-[10px] bg-gray-900/60 rounded p-2 overflow-x-auto">
-                <JsonViewer data={exec.input} />
-              </div>
-            </div>
-          )}
+          {exec.input !== undefined && <Payload label="Input" data={exec.input} />}
           {exec.output !== undefined && exec.output !== null && (
-            <div>
-              <div className="text-[10px] font-semibold text-gray-400 mb-1">Output</div>
-              <div className="font-mono text-[10px] bg-gray-900/60 rounded p-2 overflow-x-auto">
-                <JsonViewer data={exec.output} />
-              </div>
-            </div>
+            <Payload label="Output" data={exec.output} />
           )}
         </div>
-      )}
-    </div>
+      </Collapse>
+    </motion.li>
   );
 }
 
@@ -152,18 +98,16 @@ export function ExecutionLogViewer({ executions, liveStatuses }: Props) {
   });
 
   if (merged.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-32 text-gray-600 text-xs">
-        No executions yet
-      </div>
-    );
+    return <p className="px-4 py-10 text-center text-sm text-muted">This run has no steps yet.</p>;
   }
 
   return (
-    <div className="space-y-2">
-      {merged.map((exec) => (
-        <NodeExecutionRow key={exec.id || exec.nodeId} exec={exec} />
-      ))}
-    </div>
+    <ul>
+      <AnimatePresence>
+        {merged.map((exec) => (
+          <NodeExecutionRow key={exec.id || exec.nodeId} exec={exec} />
+        ))}
+      </AnimatePresence>
+    </ul>
   );
 }

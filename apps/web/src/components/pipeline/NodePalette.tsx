@@ -1,59 +1,50 @@
 'use client';
 
 import { useState } from 'react';
+import { GripVertical, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { SlidingPill } from '@/components/motion-primitives';
+import { NodeGlyph } from '@/components/ui/Monogram';
 
 export const NODE_DEFINITIONS = [
   {
     type: 'webhook_trigger',
     label: 'Webhook Trigger',
-    icon: '⚡',
-    color: '#f59e0b',
     category: 'Triggers',
-    description: 'Entry point — receives incoming HTTP requests',
+    description: 'Starts a run when a request arrives',
     defaultConfig: { method: 'POST' },
   },
   {
     type: 'http_request',
     label: 'HTTP Request',
-    icon: '🌐',
-    color: '#3b82f6',
     category: 'Actions',
-    description: 'Make outbound HTTP/API calls',
+    description: 'Call WhatsApp, Shiprocket or any API',
     defaultConfig: { httpMethod: 'GET', url: '', timeout: 10000, retries: 0 },
   },
   {
     type: 'transform',
     label: 'Transform',
-    icon: '⚙️',
-    color: '#8b5cf6',
     category: 'Logic',
-    description: 'Reshape data with JS code or JSON template',
+    description: 'Reshape data with JS or a JSON template',
     defaultConfig: { mode: 'js', code: 'return input;' },
   },
   {
     type: 'filter',
     label: 'Filter / Branch',
-    icon: '🔀',
-    color: '#10b981',
     category: 'Logic',
-    description: 'Route based on a condition (true/false branches)',
+    description: 'Split the flow on true or false',
     defaultConfig: { condition: 'return input.body !== undefined;' },
   },
   {
     type: 'delay',
     label: 'Delay',
-    icon: '⏱️',
-    color: '#f97316',
     category: 'Utilities',
-    description: 'Pause execution for a fixed duration',
+    description: 'Wait before the next step',
     defaultConfig: { delayMs: 1000 },
   },
   {
     type: 'slack_notify',
     label: 'Slack Notify',
-    icon: '💬',
-    color: '#4a154b',
     category: 'Actions',
     description: 'Send a message to a Slack channel',
     defaultConfig: { webhookUrl: '', slackMessage: '{{input.body}}' },
@@ -61,17 +52,13 @@ export const NODE_DEFINITIONS = [
   {
     type: 'log',
     label: 'Log',
-    icon: '📋',
-    color: '#6b7280',
     category: 'Utilities',
-    description: 'Log a value to execution history',
+    description: 'Write a value to the run log',
     defaultConfig: { message: '{{input}}', level: 'info' },
   },
   {
     type: 'email',
     label: 'Send Email',
-    icon: '✉️',
-    color: '#ec4899',
     category: 'Actions',
     description: 'Send an email notification',
     defaultConfig: { to: '', subject: '', emailBody: '' },
@@ -103,74 +90,75 @@ export function NodePalette({ onAddNode }: NodePaletteProps) {
   };
 
   return (
-    <div className="flex flex-col h-full bg-gray-900 border-r border-gray-800">
-      <div className="p-3 border-b border-gray-800">
-        <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
-          Node Library
+    <div className="flex h-full flex-col border-r border-line bg-surface">
+      <div className="border-b border-line p-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
+          <input
+            type="text"
+            aria-label="Search steps"
+            placeholder="Search steps"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="field h-8 py-0 pl-8"
+          />
         </div>
-        <input
-          type="text"
-          placeholder="Search nodes..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-500 transition-colors"
-        />
-      </div>
-
-      {/* Category filters */}
-      <div className="flex flex-wrap gap-1 p-2 border-b border-gray-800">
-        {CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            onClick={() => setActiveCategory(activeCategory === cat ? null : cat)}
-            className={cn(
-              'text-[10px] px-2 py-0.5 rounded-full border transition-colors',
-              activeCategory === cat
-                ? 'bg-brand-500 border-brand-500 text-white'
-                : 'border-gray-700 text-gray-400 hover:border-gray-500'
-            )}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
-
-      {/* Node list */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-        {filtered.map((node) => (
-          <div
-            key={node.type}
-            draggable
-            onDragStart={(e) => onDragStart(e, node.type)}
-            onClick={() => onAddNode(node.type, node.label, { ...node.defaultConfig })}
-            className="group flex items-start gap-2.5 p-2.5 rounded-lg border border-gray-800 bg-gray-800/40 hover:bg-gray-800 hover:border-gray-600 cursor-grab active:cursor-grabbing transition-all duration-150"
-          >
-            <span
-              className="text-xl flex-shrink-0 mt-0.5"
-              style={{ filter: 'drop-shadow(0 0 4px rgba(0,0,0,0.4))' }}
+        <div role="group" aria-label="Filter steps" className="-mx-1 mt-2 flex">
+          {[null, ...CATEGORIES].map((cat) => (
+            <button
+              key={cat ?? 'all'}
+              type="button"
+              aria-pressed={activeCategory === cat}
+              onClick={() => setActiveCategory(cat)}
+              className={cn(
+                'relative h-7 rounded-md px-1.5 text-2xs transition-colors duration-150 ease-swift',
+                activeCategory === cat ? 'text-fg' : 'text-faint hover:text-fg'
+              )}
             >
-              {node.icon}
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-white group-hover:text-white/90 leading-tight">
-                {node.label}
+              {activeCategory === cat && <SlidingPill id="palette-category" />}
+              <span className="relative">{cat ?? 'All'}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain p-1.5">
+        {filtered.map((node) => {
+          const add = () => onAddNode(node.type, node.label, { ...node.defaultConfig });
+          return (
+            // A div, because Firefox won't start a drag from a <button>.
+            <div
+              key={node.type}
+              role="button"
+              tabIndex={0}
+              draggable
+              onDragStart={(e) => onDragStart(e, node.type)}
+              onClick={add}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  add();
+                }
+              }}
+              className="group flex cursor-grab items-center gap-2.5 rounded-lg border border-transparent p-2 transition-colors duration-150 ease-swift hover:border-line hover:bg-white/[0.04] focus-visible:-outline-offset-2 active:cursor-grabbing active:bg-white/[0.07]"
+            >
+              <NodeGlyph type={node.type} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium leading-tight">{node.label}</div>
+                <div className="mt-0.5 text-2xs leading-snug text-faint">{node.description}</div>
               </div>
-              <div className="text-[10px] text-gray-500 mt-0.5 leading-snug">
-                {node.description}
-              </div>
+              <GripVertical className="h-3.5 w-3.5 flex-shrink-0 text-faint opacity-0 transition-opacity duration-150 ease-swift group-hover:opacity-100" />
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {filtered.length === 0 && (
-          <div className="text-center py-8 text-gray-600 text-xs">No nodes match your search</div>
+          <div className="py-8 text-center text-xs text-muted">No steps match that search.</div>
         )}
       </div>
 
-      <div className="p-2 border-t border-gray-800">
-        <div className="text-[9px] text-gray-600 text-center">
-          Drag onto canvas or click to add
-        </div>
+      <div className="border-t border-line px-3 py-2 text-2xs text-faint">
+        Drag onto the canvas, or click to add.
       </div>
     </div>
   );

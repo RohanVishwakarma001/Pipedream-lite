@@ -2,8 +2,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import type { BeforeMount } from '@monaco-editor/react';
 import { X, Trash2, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/motion-primitives';
+import { NodeGlyph } from '@/components/ui/Monogram';
 import type { PipelineNode, NodeConfig } from '@/types';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -15,18 +18,22 @@ interface Props {
   onDelete: (nodeId: string) => void;
 }
 
+/** Wraps one control in its label. Pass `group` for the code editor, which isn't a native control. */
 function Field({
   label,
+  group,
   children,
 }: {
   label: string;
+  group?: boolean;
   children: React.ReactNode;
 }) {
+  const Tag = group ? 'div' : 'label';
   return (
-    <div className="space-y-1.5">
-      <label className="text-[11px] font-medium text-gray-400">{label}</label>
+    <Tag className="block" {...(group ? { role: 'group', 'aria-label': label } : {})}>
+      <span className="mb-1.5 block text-xs font-medium text-muted">{label}</span>
       {children}
-    </div>
+    </Tag>
   );
 }
 
@@ -52,10 +59,7 @@ function Input({
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       placeholder={placeholder}
-      className={cn(
-        'w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors',
-        className
-      )}
+      className={cn('field', type === 'number' && 'data', className)}
     />
   );
 }
@@ -74,18 +78,31 @@ function Select({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full appearance-none bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-brand-500 transition-colors pr-8"
+        className="field appearance-none pr-8"
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} className="bg-surface">
             {o.label}
           </option>
         ))}
       </select>
-      <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-500 pointer-events-none" />
+      <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-faint pointer-events-none" />
     </div>
   );
 }
+
+const defineTheme: BeforeMount = (monaco) => {
+  monaco.editor.defineTheme('pipeline-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#0C0C0E',
+      'editorLineNumber.foreground': '#52525B',
+      'editorWidget.background': '#18181B',
+    },
+  });
+};
 
 function CodeEditor({
   value,
@@ -99,16 +116,20 @@ function CodeEditor({
   height?: number;
 }) {
   return (
-    <div className="rounded-lg overflow-hidden border border-gray-700">
+    <div className="overflow-hidden rounded-lg border border-line bg-well transition-colors duration-150 ease-swift focus-within:border-fg/45">
       <MonacoEditor
         height={height}
         language={language}
         value={value}
         onChange={(v) => onChange(v || '')}
-        theme="vs-dark"
+        beforeMount={defineTheme}
+        theme="pipeline-dark"
         options={{
           minimap: { enabled: false },
-          fontSize: 11,
+          fontSize: 12,
+          lineNumbersMinChars: 3,
+          renderLineHighlight: 'none',
+          overviewRulerLanes: 0,
           lineNumbers: 'on',
           scrollBeyondLastLine: false,
           wordWrap: 'on',
@@ -165,46 +186,55 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
   if (!node) return null;
 
   return (
-    <div className="flex flex-col h-full bg-gray-900 border-l border-gray-800 w-80 min-w-[320px]">
+    <aside
+      aria-label={`Configure ${node.name}`}
+      className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-line bg-surface sm:w-80 lg:relative lg:flex-shrink-0"
+    >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
-        <div className="text-sm font-semibold text-white truncate">{node.name}</div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => { onDelete(node.id); onClose(); }}
-            className="p-1.5 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-400/10 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-500 hover:text-white hover:bg-gray-700 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+      <div className="flex h-12 flex-shrink-0 items-center gap-2.5 border-b border-line px-4">
+        <NodeGlyph type={node.type} hints={[node.name, cfg.url]} className="h-6 w-6" />
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium tracking-normal">{node.name}</h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Delete step"
+          title="Delete step"
+          onClick={() => { onDelete(node.id); onClose(); }}
+          className="hover:bg-failed/10 hover:text-failed-soft"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close step settings"
+          onClick={onClose}
+          className="-mr-2"
+        >
+          <X className="h-3.5 w-3.5" />
+        </Button>
       </div>
 
       {/* Config fields */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
         {/* Name */}
-        <Field label="Node Name">
+        <Field label="Step name">
           <Input
             value={name}
             onChange={setName}
             onBlur={handleNameBlur}
-            placeholder="Node name"
+            placeholder="Send order confirmation"
           />
         </Field>
 
         {/* Type-specific config */}
         {node.type === 'webhook_trigger' && (
-          <Field label="Accept Method">
+          <Field label="Accept method">
             <Select
               value={cfg.method || 'ANY'}
               onChange={(v) => update('method', v)}
               options={[
-                { value: 'ANY', label: 'Any Method' },
+                { value: 'ANY', label: 'Any method' },
                 ...HTTP_METHODS,
               ]}
             />
@@ -224,16 +254,16 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
               <Input
                 value={cfg.url || ''}
                 onChange={(v) => update('url', v)}
-                placeholder="https://api.example.com/endpoint"
+                placeholder="https://apiv2.shiprocket.in/v1/external/orders/create/adhoc"
               />
             </Field>
-            <Field label="Request Body (JSON)">
+            <Field label="Request body (JSON)">
               <textarea
                 value={cfg.body || ''}
                 onChange={(e) => update('body', e.target.value)}
                 placeholder={'{\n  "key": "{{input.body.value}}"\n}'}
                 rows={4}
-                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors resize-none"
+                className="field resize-none font-mono text-xs"
               />
             </Field>
             <Field label="Timeout (ms)">
@@ -262,13 +292,13 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
                 value={cfg.mode || 'js'}
                 onChange={(v) => update('mode', v)}
                 options={[
-                  { value: 'js', label: 'JavaScript Code' },
-                  { value: 'template', label: 'JSON Template' },
+                  { value: 'js', label: 'JavaScript' },
+                  { value: 'template', label: 'JSON template' },
                 ]}
               />
             </Field>
             {cfg.mode === 'template' ? (
-              <Field label="JSON Template (use {{input.field}} to interpolate)">
+              <Field group label="JSON template. Use {{input.field}} for values.">
                 <CodeEditor
                   value={cfg.template || '{\n  "field": "{{input.body.field}}"\n}'}
                   onChange={(v) => update('template', v)}
@@ -276,7 +306,7 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
                 />
               </Field>
             ) : (
-              <Field label="JavaScript (use `input` variable, must return a value)">
+              <Field group label="JavaScript. Read `input`, return a value.">
                 <CodeEditor
                   value={cfg.code || 'return input;'}
                   onChange={(v) => update('code', v)}
@@ -289,7 +319,7 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
 
         {node.type === 'filter' && (
           <>
-            <Field label="Condition (JS, must return true/false)">
+            <Field group label="Condition. Return true or false.">
               <CodeEditor
                 value={cfg.condition || 'return input.body !== undefined;'}
                 onChange={(v) => update('condition', v)}
@@ -297,19 +327,18 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
                 height={150}
               />
             </Field>
-            <div className="rounded-lg bg-gray-800 border border-gray-700 p-3 space-y-1">
-              <div className="text-[10px] font-semibold text-gray-400">Branch outputs</div>
-              <div className="flex items-center gap-2 text-[10px]">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0" />
-                <span className="text-emerald-400 font-medium">true</span>
-                <span className="text-gray-500">— condition returned true</span>
+            <dl className="space-y-1.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span aria-hidden className="h-2 w-2 rounded-full border-[1.5px] border-live" />
+                <dt className="data text-live-soft">true</dt>
+                <dd className="text-faint">continues from the left handle</dd>
               </div>
-              <div className="flex items-center gap-2 text-[10px]">
-                <span className="w-2 h-2 rounded-full bg-red-400 flex-shrink-0" />
-                <span className="text-red-400 font-medium">false</span>
-                <span className="text-gray-500">— condition returned false</span>
+              <div className="flex items-center gap-2">
+                <span aria-hidden className="h-2 w-2 rounded-full border-[1.5px] border-failed" />
+                <dt className="data text-failed-soft">false</dt>
+                <dd className="text-faint">continues from the right handle</dd>
               </div>
-            </div>
+            </dl>
           </>
         )}
 
@@ -321,7 +350,7 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
               onChange={(v) => update('delayMs', parseInt(v))}
               placeholder="1000"
             />
-            <div className="text-[10px] text-gray-500 mt-1">
+            <div className="data mt-1.5 text-xs text-faint">
               = {((cfg.delayMs || 1000) / 1000).toFixed(2)}s
             </div>
           </Field>
@@ -329,20 +358,20 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
 
         {node.type === 'slack_notify' && (
           <>
-            <Field label="Slack Webhook URL">
+            <Field label="Slack webhook URL">
               <Input
                 value={cfg.webhookUrl || ''}
                 onChange={(v) => update('webhookUrl', v)}
                 placeholder="https://hooks.slack.com/services/..."
               />
             </Field>
-            <Field label="Message (supports {{input.field}})">
+            <Field label="Message. Use {{input.field}} for values.">
               <textarea
                 value={cfg.slackMessage || ''}
                 onChange={(e) => update('slackMessage', e.target.value)}
-                placeholder="New event: {{input.body.event}}"
+                placeholder="Payment failed for {{input.body.order_id}}"
                 rows={3}
-                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors resize-none"
+                className="field resize-none"
               />
             </Field>
           </>
@@ -350,14 +379,14 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
 
         {node.type === 'log' && (
           <>
-            <Field label="Log Level">
+            <Field label="Log level">
               <Select
                 value={cfg.level || 'info'}
                 onChange={(v) => update('level', v)}
                 options={LOG_LEVELS}
               />
             </Field>
-            <Field label="Message (supports {{input.field}})">
+            <Field label="Message. Use {{input.field}} for values.">
               <Input
                 value={cfg.message || ''}
                 onChange={(v) => update('message', v)}
@@ -373,14 +402,14 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
               <Input
                 value={cfg.to || ''}
                 onChange={(v) => update('to', v)}
-                placeholder="user@example.com"
+                placeholder="ops@yourstore.in"
               />
             </Field>
             <Field label="Subject">
               <Input
                 value={cfg.subject || ''}
                 onChange={(v) => update('subject', v)}
-                placeholder="Alert: {{input.body.event}}"
+                placeholder="Order {{input.body.order_id}} confirmed"
               />
             </Field>
             <Field label="Body">
@@ -388,24 +417,29 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
                 value={cfg.emailBody || ''}
                 onChange={(e) => update('emailBody', e.target.value)}
                 rows={4}
-                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-500 transition-colors resize-none"
+                className="field resize-none"
               />
             </Field>
           </>
         )}
 
         {/* Variable hint */}
-        <div className="rounded-lg bg-gray-800/50 border border-gray-700/50 p-3">
-          <div className="text-[10px] font-semibold text-gray-400 mb-1.5">
-            Variable Interpolation
-          </div>
-          <div className="font-mono text-[10px] text-brand-400 space-y-1">
-            <div>{'{{input}} — full input object'}</div>
-            <div>{'{{input.body.field}} — nested field'}</div>
-            <div>{'{{input.headers.x-token}} — header value'}</div>
-          </div>
+        <div className="border-t border-line pt-4">
+          <div className="mb-2 text-xs font-medium text-muted">Values you can use</div>
+          <dl className="space-y-2 text-xs">
+            {[
+              ['{{input}}', 'everything the last step returned'],
+              ['{{input.body.field}}', 'one field from the body'],
+              ['{{input.headers.x-token}}', 'a request header'],
+            ].map(([code, meaning]) => (
+              <div key={code}>
+                <dt className="font-mono text-2xs text-fg">{code}</dt>
+                <dd className="text-faint">{meaning}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </div>
-    </div>
+    </aside>
   );
 }

@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -13,85 +13,165 @@ import {
   Download,
   History,
   Copy,
-  CheckCircle2,
-  XCircle,
   Loader2,
-  ChevronDown,
   RotateCcw,
   Terminal,
-  Zap,
-  Clock,
+  X,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { cn, copyToClipboard, getWebhookUrl, formatDuration, timeAgo } from '@/lib/utils';
+import { PANEL, SPRING } from '@/lib/motion';
 import { ExecutionLogViewer } from '@/components/pipeline/ExecutionLogViewer';
+import {
+  Button,
+  Collapse,
+  CopyGlyph,
+  Kbd,
+  PulseDot,
+  SlidingPill,
+  useModKey,
+} from '@/components/motion-primitives';
+import { useCommandActions } from '@/components/shell/command-context';
+import { ConfirmDialog } from '@/components/ui/Modal';
+import { NodeGlyph } from '@/components/ui/Monogram';
+import { DeployBadge, StatusBadge } from '@/components/ui/StatusBadge';
 import { useRunSocket, usePipelineSocket } from '@/hooks/useWebSocket';
 import type { PipelineNode, PipelineEdge, LiveNodeStatus, PipelineRun } from '@/types';
 
 const PipelineCanvas = dynamic(
   () => import('@/components/pipeline/PipelineCanvas').then((m) => m.PipelineCanvas),
-  { ssr: false, loading: () => <CanvasLoading /> }
+  { ssr: false, loading: () => <Loading /> }
 );
 
-function CanvasLoading() {
+const SAMPLE_PAYLOAD = `{
+  "event": "payment.captured",
+  "order_id": "ORD-88241",
+  "amount": 1499,
+  "currency": "INR",
+  "customer": "Ananya Iyer"
+}`;
+
+function Loading() {
   return (
-    <div className="flex-1 flex items-center justify-center bg-gray-950">
-      <Loader2 className="w-6 h-6 animate-spin text-gray-600" />
+    <div role="status" aria-label="Loading" className="flex h-full flex-1 items-center justify-center bg-canvas">
+      <Loader2 className="h-5 w-5 animate-spin text-faint" />
     </div>
   );
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const cfg = {
-    SUCCESS: { cls: 'text-emerald-400 bg-emerald-400/10', label: 'Success' },
-    FAILED: { cls: 'text-red-400 bg-red-400/10', label: 'Failed' },
-    RUNNING: { cls: 'text-blue-400 bg-blue-400/10 animate-pulse', label: 'Running' },
-  }[status] || { cls: 'text-gray-400 bg-gray-400/10', label: status };
+function isJson(text: string) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+/**
+ * The version to open: whichever happened last, a save or a deploy/rollback.
+ * Preferring the active version would hide edits saved since the last deploy.
+ */
+function currentVersion(data: any) {
+  const latest = data.versions?.[0];
+  const active = data.activeVersion;
+  if (!active || !latest) return active || latest;
+  return new Date(latest.createdAt) > new Date(active.deployedAt ?? 0) ? latest : active;
+}
+
+/** A right-hand panel. Sits beside the canvas on wide screens and over it on small ones. */
+function SidePanel({
+  title,
+  badge,
+  width,
+  onClose,
+  children,
+}: {
+  title: string;
+  badge?: React.ReactNode;
+  width: number;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-medium', cfg.cls)}>
-      {cfg.label}
-    </span>
+    <motion.section
+      aria-label={title}
+      initial={{ width: 0, opacity: 0 }}
+      animate={{ width, opacity: 1 }}
+      exit={{ width: 0, opacity: 0 }}
+      transition={PANEL}
+      className="absolute inset-y-0 right-0 z-30 max-w-full flex-shrink-0 overflow-hidden border-l border-line bg-surface lg:relative"
+    >
+      <div className="flex h-full max-w-[100vw] flex-col" style={{ width }}>
+        <div className="flex h-12 flex-shrink-0 items-center justify-between border-b border-line pl-4 pr-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-medium tracking-normal">{title}</h2>
+            {badge}
+          </div>
+          <Button variant="ghost" size="icon" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+        {children}
+      </div>
+    </motion.section>
   );
 }
 
+/** Keyed by pipeline, so unsaved steps from one can never be saved into another. */
 export default function PipelineEditorPage() {
   const params = useParams();
-  const router = useRouter();
   const id = params.id as string;
+  return <PipelineEditor key={id} id={id} />;
+}
 
+function PipelineEditor({ id }: { id: string }) {
   const [currentNodes, setCurrentNodes] = useState<PipelineNode[]>([]);
   const [currentEdges, setCurrentEdges] = useState<PipelineEdge[]>([]);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testPayload, setTestPayload] = useState('{\n  "hello": "world"\n}');
+  const [testPayload, setTestPayload] = useState(SAMPLE_PAYLOAD);
   const [showTestPanel, setShowTestPanel] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   const [showRunLog, setShowRunLog] = useState(false);
   const [copied, setCopied] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [liveNodeStatuses, setLiveNodeStatuses] = useState<
-    Record<string, { status: string; data?: unknown }>
+    Record<string, { status: string; data?: unknown; startedAt?: number; durationMs?: number }>
   >({});
+  const [rollbackTo, setRollbackTo] = useState<{ id: string; version: number } | null>(null);
   const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
-  const { data: pipeline, mutate } = useSWR(
+  const loadVersion = (data: any) => {
+    const v = currentVersion(data);
+    if (v && !isDirty) {
+      setCurrentNodes(v.nodes || []);
+      setCurrentEdges(v.edges || []);
+    }
+  };
+
+  const { data: pipeline, error: loadError, mutate } = useSWR(
     id ? `pipeline-${id}` : null,
     () => api.pipelines.get(id),
-    {
-      onSuccess(data) {
-        const v = data.activeVersion || data.versions?.[0];
-        if (v && !isDirty) {
-          setCurrentNodes(v.nodes || []);
-          setCurrentEdges(v.edges || []);
-        }
-      },
-    }
+    { onSuccess: loadVersion }
   );
+
+  // Coming back within SWR's dedupe window serves the cache without calling onSuccess.
+  // Load from it once, or the canvas would open empty.
+  const hydrated = useRef(false);
+  useEffect(() => {
+    if (!pipeline || hydrated.current) return;
+    hydrated.current = true;
+    loadVersion(pipeline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pipeline]);
+
+  const { mutate: mutateKey } = useSWRConfig();
+  const mod = useModKey();
 
   const { data: versionsData, mutate: mutateVersions } = useSWR(
     showVersions ? `versions-${id}` : null,
@@ -113,17 +193,23 @@ export default function PipelineEditorPage() {
   useRunSocket(
     activeRunId,
     (evt: LiveNodeStatus) => {
-      setLiveNodeStatuses((prev) => ({
-        ...prev,
-        [evt.nodeId]: { status: evt.status, data: evt.data },
-      }));
+      setLiveNodeStatuses((prev) => {
+        // Step latency is the gap between the server's own RUNNING and final timestamps.
+        const startedAt = evt.status === 'RUNNING' ? evt.ts : prev[evt.nodeId]?.startedAt;
+        const durationMs =
+          evt.status !== 'RUNNING' && startedAt !== undefined ? evt.ts - startedAt : undefined;
+        return {
+          ...prev,
+          [evt.nodeId]: { status: evt.status, data: evt.data, startedAt, durationMs },
+        };
+      });
     },
     (evt) => {
       if (evt.status === 'SUCCESS' || evt.status === 'FAILED') {
         setActiveRunId(null);
         mutateRuns();
         showToast(
-          evt.status === 'SUCCESS' ? 'Pipeline run completed ✓' : 'Pipeline run failed',
+          evt.status === 'SUCCESS' ? 'Run succeeded' : 'Run failed',
           evt.status === 'SUCCESS' ? 'success' : 'error'
         );
       }
@@ -159,7 +245,7 @@ export default function PipelineEditorPage() {
       setIsDirty(false);
       mutate();
       mutateVersions();
-      showToast('Saved successfully');
+      showToast('Saved');
     } catch (e: any) {
       showToast(e.message, 'error');
     } finally {
@@ -173,7 +259,8 @@ export default function PipelineEditorPage() {
     try {
       const result = await api.pipelines.deploy(id);
       mutate();
-      showToast(`Deployed as v${result.version} — webhook is live!`);
+      mutateKey('pipelines');
+      showToast(`Deployed v${result.version}. The webhook is live.`);
     } catch (e: any) {
       showToast(e.message, 'error');
     } finally {
@@ -200,7 +287,6 @@ export default function PipelineEditorPage() {
   };
 
   const handleRollback = async (versionId: string, version: number) => {
-    if (!confirm(`Roll back to v${version}?`)) return;
     try {
       await api.pipelines.rollback(id, versionId);
       mutate();
@@ -224,177 +310,186 @@ export default function PipelineEditorPage() {
     setTimeout(() => setCopied(false), 1500);
   };
 
+  const toggleVersions = () => {
+    setShowVersions(!showVersions);
+    setShowTestPanel(false);
+  };
+  const toggleTest = () => {
+    setShowTestPanel(!showTestPanel);
+    setShowVersions(false);
+  };
+
+  const canSave = Boolean(pipeline) && isDirty && !saving;
+
+  useCommandActions([
+    { id: 'save', label: 'Save', icon: Save, run: handleSave, keys: [mod, 'S'], disabled: !canSave },
+    { id: 'deploy', label: 'Deploy', icon: Rocket, run: handleDeploy, disabled: !pipeline || deploying },
+    { id: 'test', label: 'Run test', icon: Play, run: handleTest, disabled: !pipeline || testing },
+    { id: 'payload', label: 'Edit test payload', icon: Play, run: toggleTest },
+    { id: 'logs', label: showRunLog ? 'Hide run logs' : 'Show run logs', icon: Terminal, run: () => setShowRunLog(!showRunLog) },
+    { id: 'versions', label: 'Version history', icon: History, run: toggleVersions },
+    { id: 'export', label: 'Export as Node.js script', icon: Download, run: handleExport, disabled: !pipeline },
+    { id: 'copy', label: 'Copy webhook URL', icon: Copy, run: handleCopyWebhook, disabled: !pipeline?.isDeployed },
+  ]);
+
+  const saveRef = useRef<() => void>();
+  saveRef.current = canSave ? handleSave : undefined;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveRef.current?.();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   if (!pipeline) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-6 h-6 animate-spin text-gray-600" />
+      <div className="flex h-[calc(100dvh-3rem)]">
+        {loadError ? (
+          <div role="alert" className="m-auto max-w-sm p-6 text-center">
+            <h1 className="text-lg font-semibold">Couldn’t open this pipeline</h1>
+            <p className="mt-2 text-sm text-muted">{loadError.message}</p>
+            <Button onClick={() => mutate()} className="mt-5">
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <Loading />
+        )}
       </div>
     );
   }
 
+  const liveEntries = Object.entries(liveNodeStatuses);
+  const payloadOk = isJson(testPayload);
+  const views = [
+    { id: 'logs', label: 'Logs', icon: Terminal, on: showRunLog, toggle: () => setShowRunLog(!showRunLog) },
+    { id: 'versions', label: 'Versions', icon: History, on: showVersions, toggle: toggleVersions },
+    { id: 'test', label: 'Test', icon: Play, on: showTestPanel, toggle: toggleTest },
+  ];
+
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Editor Toolbar */}
-      <div className="flex items-center gap-2 px-4 py-2 bg-gray-900 border-b border-gray-800 flex-shrink-0">
+    <div className="flex h-[calc(100dvh-3rem)] flex-col overflow-hidden">
+      {/* Editor toolbar */}
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-surface px-3 py-2">
         <Link
           href="/pipelines"
-          className="p-1.5 rounded-lg text-gray-500 hover:text-white hover:bg-gray-800 transition-colors mr-1"
+          aria-label="Back to pipelines"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors duration-150 ease-swift hover:bg-white/[0.06] hover:text-fg"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="h-4 w-4" />
         </Link>
 
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold text-white truncate">{pipeline.name}</h1>
-            {pipeline.isDeployed ? (
-              <span className="text-[10px] px-2 py-0.5 bg-emerald-400/10 text-emerald-400 rounded-full border border-emerald-400/20">
-                Live
-              </span>
-            ) : (
-              <span className="text-[10px] px-2 py-0.5 bg-gray-800 text-gray-500 rounded-full border border-gray-700">
-                Draft
-              </span>
-            )}
-            {isDirty && (
-              <span className="text-[10px] text-amber-400">• unsaved</span>
-            )}
+            <h1 className="truncate text-sm font-semibold tracking-[-0.01em]">{pipeline.name}</h1>
+            <DeployBadge live={pipeline.isDeployed} />
           </div>
-          <div className="text-[10px] text-gray-600">
-            {currentNodes.length} nodes · {currentEdges.length} edges
+          <div className="data mt-0.5 text-2xs text-faint">
+            {currentNodes.length} {currentNodes.length === 1 ? 'step' : 'steps'}
+            {isDirty && <span className="text-queued-soft"> · unsaved changes</span>}
           </div>
         </div>
 
-        {/* Webhook URL copy */}
         {pipeline.isDeployed && (
-          <button
-            onClick={handleCopyWebhook}
-            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-800 border border-gray-700 rounded-lg text-[10px] text-gray-400 hover:text-white hover:border-gray-600 transition-colors"
-          >
-            <Copy className="w-3 h-3" />
-            {copied ? 'Copied!' : 'Webhook URL'}
-          </button>
+          <Button variant="ghost" onClick={handleCopyWebhook} className="hidden lg:inline-flex">
+            <CopyGlyph copied={copied} />
+            {copied ? 'Copied' : 'Webhook URL'}
+          </Button>
         )}
 
-        {/* Action buttons */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setShowRunLog(!showRunLog)}
-            className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
-              showRunLog
-                ? 'bg-gray-700 text-white'
-                : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
-            )}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            Logs
-          </button>
+        <div className="flex w-full items-center gap-1.5 sm:w-auto">
+          <div role="group" aria-label="Panels" className="flex rounded-lg border border-line bg-well p-0.5">
+            {views.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                aria-pressed={v.on}
+                onClick={v.toggle}
+                className={cn(
+                  'relative flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium sm:px-2.5 transition-colors duration-150 ease-swift',
+                  v.on ? 'text-fg' : 'text-muted hover:text-fg'
+                )}
+              >
+                <AnimatePresence initial={false}>
+                  {v.on && (
+                    <motion.span
+                      aria-hidden
+                      initial={{ opacity: 0, scale: 0.92 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.92 }}
+                      transition={SPRING}
+                      className="absolute inset-0 rounded-md border border-line bg-white/[0.08] shadow-highlight"
+                    />
+                  )}
+                </AnimatePresence>
+                <v.icon className="relative hidden h-3.5 w-3.5 min-[420px]:block" strokeWidth={1.75} />
+                <span className="relative">{v.label}</span>
+              </button>
+            ))}
+          </div>
 
-          <button
-            onClick={() => { setShowVersions(!showVersions); setShowTestPanel(false); }}
-            className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
-              showVersions
-                ? 'bg-gray-700 text-white'
-                : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
-            )}
-          >
-            <History className="w-3.5 h-3.5" />
-            Versions
-          </button>
+          <Button variant="ghost" size="icon" aria-label="Export as Node.js script" title="Export as Node.js script" onClick={handleExport}>
+            <Download className="h-3.5 w-3.5" />
+          </Button>
 
-          <button
-            onClick={() => { setShowTestPanel(!showTestPanel); setShowVersions(false); }}
-            className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
-              showTestPanel
-                ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
-            )}
-          >
-            <Play className="w-3.5 h-3.5" />
-            Test
-          </button>
+          <Button onClick={handleSave} disabled={!canSave} className="ml-auto sm:ml-0">
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            <span className="hidden min-[420px]:inline">Save</span>
+          </Button>
 
-          <button
-            onClick={handleExport}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg text-xs transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export
-          </button>
-
-          <button
-            onClick={handleSave}
-            disabled={!isDirty || saving}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-800 border border-gray-700 text-white rounded-lg text-xs font-medium disabled:opacity-40 hover:bg-gray-700 transition-colors"
-          >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-            Save
-          </button>
-
-          <button
-            onClick={handleDeploy}
-            disabled={deploying}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-500 hover:bg-brand-400 disabled:opacity-50 text-white rounded-lg text-xs font-medium transition-colors"
-          >
-            {deploying ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Rocket className="w-3.5 h-3.5" />
-            )}
+          <Button variant="primary" onClick={handleDeploy} disabled={deploying}>
+            {deploying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
             Deploy
-          </button>
+          </Button>
         </div>
       </div>
 
-      {/* Secondary panels (test / versions / run log) */}
-      <AnimatePresence>
-        {showTestPanel && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="bg-gray-900 border-b border-gray-800 overflow-hidden flex-shrink-0"
-          >
-            <div className="p-4 flex gap-4 items-start">
-              <div className="flex-1">
-                <label className="text-xs font-medium text-gray-400 mb-2 block">
-                  Test Payload (JSON)
-                </label>
-                <textarea
-                  value={testPayload}
-                  onChange={(e) => setTestPayload(e.target.value)}
-                  rows={4}
-                  className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-brand-500 transition-colors resize-none"
-                />
-              </div>
-              <div className="flex flex-col items-end gap-2 pt-5">
-                <button
-                  onClick={handleTest}
-                  disabled={testing}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-blue-500 hover:bg-blue-400 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors"
-                >
-                  {testing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5" />
-                  )}
-                  Run Test
-                </button>
-                <div className="text-[10px] text-gray-600 text-right">
-                  Uses latest saved version.
-                  <br />
-                  Does not require deployment.
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Test payload */}
+      <Collapse open={showTestPanel} className="flex-shrink-0 border-b border-line bg-surface">
+        <div className="flex flex-col gap-3 p-4 md:flex-row md:items-end md:gap-5">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="test-payload" className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted">
+              Test payload (JSON)
+              {!payloadOk && (
+                <span className="font-normal text-queued-soft">
+                  Not valid JSON. An empty payload will be sent.
+                </span>
+              )}
+            </label>
+            <textarea
+              id="test-payload"
+              value={testPayload}
+              onChange={(e) => setTestPayload(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.shiftKey) {
+                  e.preventDefault();
+                  if (!testing) handleTest();
+                }
+              }}
+              rows={7}
+              spellCheck={false}
+              className={cn('field data resize-none text-xs leading-5', !payloadOk && 'border-queued/50')}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 md:w-52 md:flex-col md:items-start">
+            <p className="text-xs text-faint">
+              Runs the latest saved version for real, deployed or not. Messages will be sent.
+            </p>
+            <Button variant="primary" onClick={handleTest} disabled={testing}>
+              {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Run test
+              <Kbd className="border-black/15 bg-black/[0.06] text-canvas/70">⇧⏎</Kbd>
+            </Button>
+          </div>
+        </div>
+      </Collapse>
 
-      {/* Main area: canvas + optional side panels */}
-      <div className="flex flex-1 overflow-hidden">
+      {/* Canvas and side panels */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <PipelineCanvas
           initialNodes={currentNodes}
           initialEdges={currentEdges}
@@ -402,205 +497,178 @@ export default function PipelineEditorPage() {
           onChange={onCanvasChange}
         />
 
-        {/* Versions panel */}
         <AnimatePresence>
           {showVersions && (
-            <motion.div
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 280, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
-              className="flex flex-col bg-gray-900 border-l border-gray-800 overflow-hidden flex-shrink-0"
-            >
-              <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">Version History</span>
-                <button onClick={() => setShowVersions(false)} className="text-gray-500 hover:text-white text-xs">
-                  ✕
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            <SidePanel key="versions" title="Versions" width={288} onClose={() => setShowVersions(false)}>
+              <div className="flex-1 overflow-y-auto">
                 {!versionsData && (
-                  <div className="flex items-center justify-center py-8">
-                    <Loader2 className="w-4 h-4 animate-spin text-gray-600" />
+                  <div className="flex justify-center py-10">
+                    <Loader2 className="h-4 w-4 animate-spin text-faint" />
                   </div>
                 )}
-                {versionsData?.map((v: any) => (
-                  <div
-                    key={v.id}
-                    className={cn(
-                      'rounded-lg border p-3 space-y-1.5',
-                      v.isActive
-                        ? 'border-brand-500/40 bg-brand-500/5'
-                        : 'border-gray-700 bg-gray-800/40'
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-white">v{v.version}</span>
-                        {v.isActive && (
-                          <span className="text-[9px] bg-brand-500/20 text-brand-400 px-1.5 py-0.5 rounded-full">
-                            active
-                          </span>
-                        )}
+                <ol>
+                  {versionsData?.map((v: any) => (
+                    <li key={v.id} className="group flex items-center gap-3 border-b border-line px-4 py-3">
+                      <PulseDot tone={v.isActive ? 'live' : 'idle'} ping={v.isActive && pipeline.isDeployed} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="data font-medium">v{v.version}</span>
+                          {v.isActive && <span className="text-xs text-live-soft">Active</span>}
+                        </div>
+                        <div className="mt-0.5 text-xs text-faint">
+                          {v.deployedAt ? `Deployed ${timeAgo(v.deployedAt)}` : `Saved ${timeAgo(v.createdAt)}`}
+                          , <span className="data">{v._count?.runs ?? 0}</span> runs
+                        </div>
                       </div>
                       {!v.isActive && (
-                        <button
-                          onClick={() => handleRollback(v.id, v.version)}
-                          className="text-[10px] text-gray-500 hover:text-brand-400 flex items-center gap-1 transition-colors"
+                        <Button
+                          onClick={() => setRollbackTo({ id: v.id, version: v.version })}
+                          aria-label={`Roll back to version ${v.version}`}
+                          className="h-7"
                         >
-                          <RotateCcw className="w-2.5 h-2.5" />
-                          Rollback
-                        </button>
+                          <RotateCcw className="h-3 w-3" />
+                          Roll back
+                        </Button>
                       )}
-                    </div>
-                    <div className="text-[10px] text-gray-500">
-                      {v.deployedAt
-                        ? `Deployed ${timeAgo(v.deployedAt)}`
-                        : `Saved ${timeAgo(v.createdAt)}`}
-                    </div>
-                    <div className="text-[10px] text-gray-600">
-                      {v._count?.runs ?? 0} runs
-                    </div>
-                  </div>
-                ))}
+                    </li>
+                  ))}
+                </ol>
               </div>
-            </motion.div>
+            </SidePanel>
           )}
-        </AnimatePresence>
 
-        {/* Run log panel */}
-        <AnimatePresence>
           {showRunLog && (
-            <motion.div
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 340, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
-              className="flex flex-col bg-gray-900 border-l border-gray-800 overflow-hidden flex-shrink-0"
+            <SidePanel
+              key="logs"
+              title="Run logs"
+              width={352}
+              onClose={() => setShowRunLog(false)}
+              badge={
+                activeRunId && (
+                  <span className="flex items-center gap-2 text-xs text-live-soft">
+                    <PulseDot />
+                    Running
+                  </span>
+                )
+              }
             >
-              <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-white">Execution Logs</span>
-                  {activeRunId && (
-                    <span className="text-[10px] text-blue-400 flex items-center gap-1">
-                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                      Live
-                    </span>
-                  )}
-                </div>
-                <button onClick={() => setShowRunLog(false)} className="text-gray-500 hover:text-white text-xs">
-                  ✕
-                </button>
-              </div>
-
-              {/* Recent runs list */}
-              <div className="border-b border-gray-800 p-3 space-y-1.5 max-h-48 overflow-y-auto">
-                {!runsData && (
-                  <div className="text-xs text-gray-600 text-center py-2">Loading runs…</div>
-                )}
-                {runsData?.runs?.slice(0, 5).map((run: any) => (
-                  <button
-                    key={run.id}
-                    onClick={async () => {
-                      const full = await api.pipelines.run(id, run.id);
-                      setActiveRun(full);
-                      setActiveRunId(null);
-                      setLiveNodeStatuses({});
-                    }}
-                    className={cn(
-                      'w-full flex items-center gap-2 p-2 rounded-lg text-left transition-colors',
-                      activeRun?.id === run.id
-                        ? 'bg-gray-700'
-                        : 'hover:bg-gray-800'
-                    )}
-                  >
-                    <StatusBadge status={run.status} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[10px] text-gray-400 truncate">
+              {/* Recent runs */}
+              <div className="max-h-52 flex-shrink-0 overflow-y-auto border-b border-line p-1.5">
+                {!runsData && <p className="py-4 text-center text-xs text-faint">Loading runs…</p>}
+                {runsData?.runs?.slice(0, 5).map((run: any) => {
+                  const selected = !activeRunId && liveEntries.length === 0 && activeRun?.id === run.id;
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={async () => {
+                        const full = await api.pipelines.run(id, run.id);
+                        setActiveRun(full);
+                        setActiveRunId(null);
+                        setLiveNodeStatuses({});
+                      }}
+                      className="relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-150 ease-swift hover:bg-white/[0.04]"
+                    >
+                      {selected && <SlidingPill id="active-run" />}
+                      <StatusBadge status={run.status} className="relative" />
+                      <span className="data relative min-w-0 flex-1 truncate text-xs text-muted">
                         {timeAgo(run.startedAt)}
-                      </div>
-                    </div>
-                    <div className="text-[10px] text-gray-600">
-                      {formatDuration(run.durationMs)}
-                    </div>
-                  </button>
-                ))}
+                      </span>
+                      <span className="data relative text-xs text-faint">{formatDuration(run.durationMs)}</span>
+                    </button>
+                  );
+                })}
                 {runsData?.runs?.length === 0 && (
-                  <div className="text-[10px] text-gray-600 text-center py-2">
-                    No runs yet. Test or deploy to trigger a run.
-                  </div>
+                  <p className="px-4 py-4 text-center text-xs text-muted">
+                    No runs yet. Send a test payload to start one.
+                  </p>
                 )}
               </div>
 
-              {/* Node executions */}
-              <div className="flex-1 overflow-y-auto p-3">
-                {activeRun ? (
+              {/* Steps: the live run first, then whichever run was picked */}
+              <div className="flex-1 overflow-y-auto" aria-live="polite">
+                {activeRunId || liveEntries.length > 0 ? (
+                  <ul>
+                    <AnimatePresence initial={false}>
+                      {liveEntries.map(([nodeId, s]) => {
+                        const node = currentNodes.find((n) => n.id === nodeId);
+                        return (
+                          <motion.li
+                            key={nodeId}
+                            initial={{ opacity: 0, x: 24 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={PANEL}
+                            className="flex items-center gap-2.5 border-b border-line px-4 py-2.5"
+                          >
+                            <NodeGlyph type={node?.type ?? 'log'} hints={[node?.name, node?.config.url]} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm">{node?.name ?? nodeId}</span>
+                              {s.durationMs !== undefined && (
+                                <span className="data block text-2xs text-faint">
+                                  {s.durationMs < 1 ? '<1ms' : formatDuration(s.durationMs)}
+                                </span>
+                              )}
+                            </span>
+                            <StatusBadge status={s.status} />
+                          </motion.li>
+                        );
+                      })}
+                    </AnimatePresence>
+                    {liveEntries.length === 0 && (
+                      <li className="px-4 py-10 text-center text-sm text-muted">Waiting for the run to start…</li>
+                    )}
+                    {!activeRunId && (
+                      <li className="px-4 py-4 text-center text-xs text-faint">
+                        Finished. Pick the run above to see its payloads.
+                      </li>
+                    )}
+                  </ul>
+                ) : activeRun ? (
                   <ExecutionLogViewer
+                    key={activeRun.id}
                     executions={activeRun.executions || []}
                     liveStatuses={liveNodeStatuses}
                   />
-                ) : activeRunId ? (
-                  <div className="space-y-2">
-                    {Object.entries(liveNodeStatuses).map(([nodeId, s]) => {
-                      const node = currentNodes.find((n) => n.id === nodeId);
-                      return (
-                        <div
-                          key={nodeId}
-                          className={cn(
-                            'rounded-lg border p-2.5 flex items-center gap-2.5',
-                            s.status === 'SUCCESS' && 'border-emerald-400/20 bg-emerald-400/5',
-                            s.status === 'FAILED' && 'border-red-400/20 bg-red-400/5',
-                            s.status === 'RUNNING' && 'border-blue-400/20 bg-blue-400/5'
-                          )}
-                        >
-                          {s.status === 'RUNNING' && (
-                            <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin flex-shrink-0" />
-                          )}
-                          {s.status === 'SUCCESS' && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                          )}
-                          {s.status === 'FAILED' && (
-                            <XCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />
-                          )}
-                          <span className="text-xs text-white">
-                            {node?.name ?? nodeId}
-                          </span>
-                        </div>
-                      );
-                    })}
-                    {Object.keys(liveNodeStatuses).length === 0 && (
-                      <div className="text-center py-6 text-gray-600 text-xs">
-                        Waiting for execution to start…
-                      </div>
-                    )}
-                  </div>
                 ) : (
-                  <div className="text-center py-8 text-gray-600 text-xs">
-                    Select a run above to view node-level details
-                  </div>
+                  <p className="px-6 py-10 text-center text-sm text-muted">
+                    Pick a run to see what went in and out of each step.
+                  </p>
                 )}
               </div>
-            </motion.div>
+            </SidePanel>
           )}
         </AnimatePresence>
       </div>
 
+      <ConfirmDialog
+        open={rollbackTo !== null}
+        title={`Roll back to v${rollbackTo?.version ?? ''}?`}
+        body="New webhook events will run this version straight away."
+        confirmLabel="Roll back"
+        onConfirm={() => handleRollback(rollbackTo!.id, rollbackTo!.version)}
+        onClose={() => setRollbackTo(null)}
+      />
+
       {/* Toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            className={cn(
-              'fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium border z-50',
-              toast.type === 'success'
-                ? 'bg-gray-900 border-emerald-500/30 text-emerald-400'
-                : 'bg-gray-900 border-red-500/30 text-red-400'
-            )}
-          >
-            {toast.msg}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.msg}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={SPRING}
+              className="flex items-center gap-2.5 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-sm shadow-overlay"
+            >
+              <PulseDot tone={toast.type === 'success' ? 'live' : 'failed'} ping={false} />
+              {toast.msg}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

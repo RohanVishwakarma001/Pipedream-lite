@@ -5,38 +5,44 @@ module.exports = {
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/lib/**/*.{js,ts,jsx,tsx}',
   ],
   theme: {
     extend: {
       colors: {
-        brand: {
-          50: '#eef5ff',
-          100: '#d9e8ff',
-          200: '#bcd6ff',
-          300: '#8ebcff',
-          400: '#5b97ff',
-          500: '#3570ff',
-          600: '#1d4ff5',
-          700: '#163be1',
-          800: '#1832b5',
-          900: '#1a308e',
-          950: '#141f57',
-        },
+        // Surfaces, darkest first.
+        canvas: '#09090B',
+        well: '#0C0C0E',
+        surface: '#111113',
+        raised: '#18181B',
+        // Text, strongest first. `faint` is the lowest step that still passes 4.5:1 on `surface`.
+        fg: '#FAFAFA',
+        muted: '#A1A1AA',
+        faint: '#85858F',
+        // Hairlines.
+        line: 'rgba(255,255,255,0.08)',
+        'line-strong': 'rgba(255,255,255,0.16)',
+        // Meaning: live = running or listening, queued = waiting or retrying, failed = broken.
+        live: { DEFAULT: '#10B981', soft: '#6EE7B7' },
+        queued: { DEFAULT: '#F59E0B', soft: '#FCD34D' },
+        failed: { DEFAULT: '#EF4444', soft: '#FCA5A5' },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+        sans: ['var(--font-geist-sans)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-geist-mono)', 'ui-monospace', 'monospace'],
       },
-      animation: {
-        'pulse-fast': 'pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        'flow': 'flow 2s linear infinite',
+      fontSize: {
+        '2xs': ['11px', '16px'],
+        xs: ['12px', '16px'],
+        sm: ['13px', '20px'],
       },
-      keyframes: {
-        flow: {
-          '0%': { strokeDashoffset: '24' },
-          '100%': { strokeDashoffset: '0' },
-        },
+      letterSpacing: { heading: '-0.03em' },
+      boxShadow: {
+        highlight: 'inset 0 1px 0 0 rgba(255,255,255,0.06)',
+        overlay:
+          'inset 0 1px 0 0 rgba(255,255,255,0.06), 0 24px 48px -12px rgba(0,0,0,0.7)',
       },
+      transitionTimingFunction: { swift: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     },
   },
   plugins: [],
