@@ -4,7 +4,7 @@ import { prisma } from '../../lib/prisma';
 import { explain } from './explain';
 import { collectFacts } from './facts';
 import { fetchFiles, fetchSnapshot, GuideError, type RepoRef } from './github';
-import { selectFiles } from './select';
+import { FOR_FACTS, selectFiles } from './select';
 
 /** Longer than any real run. Past this, the server must have restarted partway through. */
 export const STALE_MS = 12 * 60_000;
@@ -17,8 +17,10 @@ export async function buildGuide(id: string, ref: RepoRef): Promise<void> {
 
   try {
     const snap = await fetchSnapshot(ref);
-    const contents = await fetchFiles(snap, selectFiles(snap.files, snap.repo));
-    const facts = collectFacts(snap, contents);
+    const forAi = new Set(selectFiles(snap.files, snap.repo));
+    const all = await fetchFiles(snap, [...new Set([...forAi, ...selectFiles(snap.files, snap.repo, FOR_FACTS)])]);
+    const facts = collectFacts(snap, all);
+    const contents = new Map([...all].filter(([path]) => forAi.has(path)));
     const found = { owner: snap.owner, repo: snap.repo, facts: facts as never };
 
     if (!ANTHROPIC_API_KEY) {

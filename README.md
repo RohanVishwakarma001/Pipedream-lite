@@ -173,6 +173,8 @@ Everything except `/webhook` and `/health` needs a session cookie. Accounts are 
 
 Set `ANTHROPIC_API_KEY` on the server for the written explanation, which sends up to 260 KB of the repository's files to Claude. Files that usually hold secrets are never fetched. Only public repositories work.
 
+Each guide has a flow chart written by the AI, a code map drawn from the project's imports (JavaScript, TypeScript, Python, Go, Rust, Java, Kotlin, Scala, Ruby, PHP, C and C++), its routes and data models, and its recent activity. Everything except the written explanation and flow chart works without an AI key.
+
 ### Webhooks
 
 | Method | Endpoint | Description |

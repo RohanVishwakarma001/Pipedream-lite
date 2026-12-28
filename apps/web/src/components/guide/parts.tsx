@@ -40,3 +40,8 @@ export function Section({ id, title, children }: { id: string; title: string; ch
     </section>
   );
 }
+
+/** Holds a chart's place while its code loads. */
+export function ChartLoading() {
+  return <div role="status" aria-label="Loading the chart" className="panel h-[420px] animate-pulse" />;
+}

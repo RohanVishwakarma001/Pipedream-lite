@@ -1,9 +1,12 @@
+import { buildCodeMap, type CodeMap } from './codeMap';
 import type { RepoFile, Snapshot } from './github';
 import { depthOf, DOC, ENV_EXAMPLE, isEntry, isIgnored, isTest, MANIFEST } from './select';
+import { findModels, findRoutes, type Model, type Route } from './surface';
 
 export interface Facts {
   repo: Omit<Snapshot, 'files' | 'languages' | 'incomplete'>;
   fileCount: number;
+  testCount: number;
   incomplete: boolean;
   languages: Array<{ name: string; percent: number }>;
   stack: Array<{ name: string; category: string; path: string }>;
@@ -12,6 +15,10 @@ export interface Facts {
   commands: Array<{ command: string; runs: string; path: string }>;
   settings: Array<{ name: string; path: string }>;
   docs: string[];
+  /** Null when no imports between files could be followed. */
+  map: CodeMap | null;
+  routes: Route[];
+  models: Model[];
 }
 
 /** Dependency name -> what to call it and what it's for. Only things worth telling a newcomer. */
@@ -53,6 +60,16 @@ know('Tooling', {
   jest: 'Jest', vitest: 'Vitest', mocha: 'Mocha', '@playwright/test playwright': 'Playwright', cypress: 'Cypress', pytest: 'pytest', rspec: 'RSpec',
   eslint: 'ESLint', '@biomejs/biome': 'Biome', prettier: 'Prettier', ruff: 'Ruff', mypy: 'mypy', zod: 'Zod', pydantic: 'Pydantic',
 });
+/** Libraries that do their work inside the program, so they aren't something it talks to. */
+const IN_PROCESS = new Set(['SWR', 'TanStack Query', 'pandas', 'NumPy', 'PyTorch', 'TensorFlow', 'Passport', 'Better Auth', 'NextAuth', 'LangChain', 'GraphQL', 'tRPC']);
+
+/** The database or outside service a package connects to, if it is a well-known one. */
+export function externalService(pkg: string): { name: string; category: string } | null {
+  const known = Object.prototype.hasOwnProperty.call(KNOWN, pkg) ? KNOWN[pkg] : undefined;
+  if (!known || !['Data', 'Services'].includes(known[1]) || IN_PROCESS.has(known[0])) return null;
+  return { name: known[0], category: known[1] };
+}
+
 const CATEGORIES = ['Framework', 'Data', 'Interface', 'Services', 'Infrastructure', 'Tooling'];
 
 /** Names of the packages a manifest depends on. Deliberately loose: it only has to match KNOWN. */
@@ -178,9 +195,17 @@ export function collectFacts(snap: Snapshot, contents: Map<string, string>): Fac
     for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Z][A-Z\d_]+)\s*=/gm)) if (!settings.has(m[1])) settings.set(m[1], path);
   }
 
+  const paths = files.map((f) => f.path);
+  const entryPoints = kept
+    .filter((f) => isEntry(f.path) && /(^|\/)(index|main|app|server|cli|manage|program|lib|__main__)\.[a-z]+$/i.test(f.path) && depthOf(f.path) <= 4)
+    .sort((a, b) => depthOf(a.path) - depthOf(b.path) || a.path.localeCompare(b.path))
+    .slice(0, 10)
+    .map((f) => f.path);
+
   return {
     repo,
     fileCount: files.length,
+    testCount: kept.filter((f) => isTest(f.path)).length,
     incomplete,
     languages: Object.entries(languages)
       .map(([name, n]) => ({ name, percent: Math.round((n / bytes) * 1000) / 10 }))
@@ -189,14 +214,13 @@ export function collectFacts(snap: Snapshot, contents: Map<string, string>): Fac
       .slice(0, 8),
     stack: findStack(files, contents),
     folders: findFolders(files),
-    entryPoints: kept
-      .filter((f) => isEntry(f.path) && /(^|\/)(index|main|app|server|cli|manage|program|lib|__main__)\.[a-z]+$/i.test(f.path) && depthOf(f.path) <= 4)
-      .sort((a, b) => depthOf(a.path) - depthOf(b.path) || a.path.localeCompare(b.path))
-      .slice(0, 10)
-      .map((f) => f.path),
+    entryPoints,
     commands: findCommands(files, contents),
     settings: [...settings].slice(0, 40).map(([name, path]) => ({ name, path })),
     docs: kept.filter((f) => DOC.test(f.path) && depthOf(f.path) <= 2).slice(0, 12).map((f) => f.path),
+    map: buildCodeMap(paths, contents, entryPoints),
+    routes: findRoutes(paths, contents),
+    models: findModels(contents),
   };
 }
 
