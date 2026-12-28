@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import { ExternalLink, Loader2, RotateCw } from 'lucide-react';
+import { useCurrentSection } from '@/hooks/useCurrentSection';
 import { api } from '@/lib/api';
 import { cn, formatDay, formatNumber } from '@/lib/utils';
 import type { Guide } from '@/types';
@@ -36,22 +37,6 @@ function contents({ facts, explanation: e }: Guide): Array<[id: string, label: s
     ['activity', 'Activity', facts?.repo.commits?.length || facts?.repo.contributors?.length || facts?.repo.release],
   ];
   return all.filter(([, , shown]) => shown).map(([id, label]) => [id, label]);
-}
-
-/** The section being read: the last one whose top has passed the upper part of the window. */
-function useCurrentSection(ids: string) {
-  const [current, setCurrent] = useState('');
-  useEffect(() => {
-    const update = () => {
-      const passed = ids.split(' ').filter((id) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) < 160);
-      setCurrent(passed[passed.length - 1] ?? ids.split(' ')[0]);
-    };
-    update();
-    // The app shell scrolls, not the window, so listen on the way down.
-    document.addEventListener('scroll', update, { capture: true, passive: true });
-    return () => document.removeEventListener('scroll', update, { capture: true });
-  }, [ids]);
-  return current;
 }
 
 export default function GuidePage({ params }: { params: { id: string } }) {
