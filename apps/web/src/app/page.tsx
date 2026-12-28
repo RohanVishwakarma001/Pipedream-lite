@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { FlowHero } from '@/components/dashboard/FlowHero';
 import { HeaderLinks, StartButton } from '@/components/landing/AccountLinks';
 import { RunTrace } from '@/components/landing/RunTrace';
+import { ButtonLink } from '@/components/motion-primitives';
 import { Mark } from '@/components/ui/Mark';
 import { NodeGlyph } from '@/components/ui/Monogram';
 
@@ -52,6 +53,9 @@ export default function LandingPage() {
             <span className="max-[380px]:sr-only">Pipedream-lite</span>
           </Link>
           <span className="flex-1" />
+          <ButtonLink href="/docs" variant="ghost">
+            Docs
+          </ButtonLink>
           <HeaderLinks />
         </div>
       </header>
@@ -173,6 +177,9 @@ export default function LandingPage() {
         <div className={`${wrap} flex flex-wrap items-center gap-x-6 gap-y-2 py-6 text-xs text-faint`}>
           <span>Pipedream-lite is a personal project, not affiliated with Pipedream or the services named here.</span>
           <span className="flex-1" />
+          <Link href="/docs" className="rounded transition-colors duration-150 ease-swift hover:text-fg">
+            Documentation
+          </Link>
           <a href={REPO} className="rounded transition-colors duration-150 ease-swift hover:text-fg">
             Source on GitHub
           </a>
