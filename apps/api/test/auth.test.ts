@@ -121,7 +121,8 @@ describe('accounts', () => {
     for (let i = 0; i < 10; i++) expect(await attempt('Target@example.com', 'wrong password')).toBe(401);
     expect(await attempt('target@example.com', PASSWORD)).toBe(429);
     expect(await attempt('asha@example.com', PASSWORD)).toBe(200);
-  });
+    // About 20 deliberately slow password checks: over 5 seconds on a busy CI machine.
+  }, 30_000);
 
   it('works out the visitor from the proxy chain, ignoring a header they sent themselves', async () => {
     const { setClientIp } = await import('../src/lib/loginLimits');
