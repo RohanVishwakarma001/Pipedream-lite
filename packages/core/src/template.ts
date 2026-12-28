@@ -35,8 +35,11 @@ export function resolveTemplates(value: unknown, scope: Scope, options: Template
 
 const missingValue = (expr: string) => new PermanentError(`No value found for {{${expr.trim()}}}`);
 
-function evaluate(expr: string, scope: Scope, { missing = 'error' }: TemplateOptions): unknown {
-  const [path = '', ...filters] = splitPipes(expr);
+// A filter's argument is quoted text, or a path to a value: money:steps.trigger.payload.currency
+const ARG = String.raw`"[^"]*"|steps(?:\.[\w$-]+|\[\d+\]|\["[^"]+"\])+`;
+const FILTER = new RegExp(String.raw`^(\w+)((?:\s*:\s*(?:${ARG}))*)$`);
+
+function readPath(path: string, scope: Scope): unknown {
   let current: unknown = scope;
   for (const segment of parsePath(path)) {
     // Own properties only: "constructor" and "__proto__" are never reachable.
@@ -44,10 +47,25 @@ function evaluate(expr: string, scope: Scope, { missing = 'error' }: TemplateOpt
       ? (current as Record<string, unknown>)[segment]
       : undefined;
   }
+  return current;
+}
+
+function evaluate(expr: string, scope: Scope, { missing = 'error' }: TemplateOptions): unknown {
+  const [path = '', ...filters] = splitPipes(expr);
+  let current = readPath(path, scope);
   for (const filter of filters) {
-    const match = /^(\w+)(?:\s*:\s*"([^"]*)")?$/.exec(filter);
+    const match = FILTER.exec(filter);
     if (!match) throw new PermanentError(`Invalid filter "${filter}"`);
-    current = applyFilter(match[1]!, match[2], current);
+    const args: string[] = [];
+    for (const [arg] of match[2]!.matchAll(new RegExp(ARG, 'g'))) {
+      const value = arg.startsWith('"') ? arg.slice(1, -1) : readPath(arg, scope);
+      if (value === undefined || value === null) {
+        if (missing === 'null') return null;
+        throw missingValue(arg); // never guess a currency or a time zone
+      }
+      args.push(String(value));
+    }
+    current = applyFilter(match[1]!, args, current);
   }
   if (current !== undefined) return current;
   if (missing === 'null') return null;

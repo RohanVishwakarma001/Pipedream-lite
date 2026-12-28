@@ -3,7 +3,7 @@ export interface GraphNode {
   id: string;
   /** Used in templates: {{steps.<key>.…}}. Unique per workflow; the trigger's key is "trigger". */
   key: string;
-  /** Adapter type, for example "razorpay.payment". */
+  /** Adapter type, for example "stripe.payment". */
   type: string;
   name: string;
   /** Adapter config. String values may contain {{templates}}. */

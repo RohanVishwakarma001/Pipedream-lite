@@ -45,11 +45,11 @@ const PipelineCanvas = dynamic(
 );
 
 const SAMPLE_PAYLOAD = `{
-  "event": "payment.captured",
+  "event": "order.paid",
   "order_id": "ORD-88241",
-  "amount": 1499,
-  "currency": "INR",
-  "customer": "Ananya Iyer"
+  "amount": 84.5,
+  "currency": "USD",
+  "customer": "Alex Morgan"
 }`;
 
 function Loading() {

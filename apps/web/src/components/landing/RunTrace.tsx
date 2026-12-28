@@ -12,18 +12,18 @@ import { SlidingPill } from '@/components/motion-primitives';
 // Shaped like the engine's real output for each step type. The order itself is made up.
 const STEPS = [
   {
-    id: 'razorpay',
+    id: 'stripe',
     type: 'webhook_trigger',
-    name: 'Razorpay webhook',
+    name: 'Stripe webhook',
     took: '2ms',
     setup: 'POST /webhook/cm5x1k9v20001',
-    note: 'Razorpay calls your pipeline’s URL. The whole request becomes the input for the next step.',
+    note: 'Stripe calls your pipeline’s URL. The whole request becomes the input for the next step.',
     output: {
       method: 'POST',
       body: {
-        event: 'payment.captured',
-        payload: {
-          payment: { entity: { amount: 149900, currency: 'INR', notes: { order: 'ORD-88241' } } },
+        type: 'payment_intent.succeeded',
+        data: {
+          object: { amount: 8450, currency: 'usd', metadata: { order: 'ORD-88241' } },
         },
       },
     },
@@ -31,11 +31,11 @@ const STEPS = [
   {
     id: 'filter',
     type: 'filter',
-    name: 'Is it ₹999 or more?',
+    name: 'Is it $50 or more?',
     took: '4ms',
-    setup: 'return input.body.payload.payment.entity.amount >= 99900;',
-    note: 'Razorpay counts in paise, so ₹999 is 99900. Orders that fail the check take the other branch.',
-    output: { passed: true, value: { method: 'POST', body: { event: 'payment.captured' } }, _branch: 'true' },
+    setup: 'return input.body.data.object.amount >= 5000;',
+    note: 'Stripe counts in cents, so $50 is 5000. Orders that fail the check take the other branch.',
+    output: { passed: true, value: { method: 'POST', body: { type: 'payment_intent.succeeded' } }, _branch: 'true' },
   },
   {
     id: 'whatsapp',
@@ -43,17 +43,17 @@ const STEPS = [
     name: 'WhatsApp message',
     took: '118ms',
     setup: 'POST graph.facebook.com/…/messages',
-    note: 'An HTTP request with your own token, sending your approved template order_confirmed_hi.',
+    note: 'An HTTP request with your own token, sending your approved template order_confirmed.',
     output: { status: 200, ok: true, body: { messaging_product: 'whatsapp', messages: 1 } },
   },
   {
-    id: 'shiprocket',
+    id: 'shippo',
     type: 'http_request',
-    name: 'Shiprocket order',
+    name: 'Shippo label',
     took: '342ms',
-    setup: 'POST apiv2.shiprocket.in/…/orders/create/adhoc',
-    note: 'Uses the same payment as the message. Placeholders like {{input.value.body.event}} pull fields into the request.',
-    output: { status: 200, ok: true, body: { order_id: 'ORD-88241', status: 'NEW' } },
+    setup: 'POST api.goshippo.com/transactions',
+    note: 'Uses the same payment as the message. Placeholders like {{input.value.body.type}} pull fields into the request.',
+    output: { status: 201, ok: true, body: { status: 'SUCCESS', metadata: 'ORD-88241' } },
   },
 ];
 

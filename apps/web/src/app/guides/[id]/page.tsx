@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import { ExternalLink, Loader2, RotateCw } from 'lucide-react';
 import { api } from '@/lib/api';
-import { cn } from '@/lib/utils';
+import { cn, formatDay, formatNumber } from '@/lib/utils';
 import type { Guide } from '@/types';
 import { Button } from '@/components/motion-primitives';
 import { Explanation } from '@/components/guide/Explanation';
@@ -135,7 +135,7 @@ export default function GuidePage({ params }: { params: { id: string } }) {
               <span>
                 At commit <span className="data">{repo.commit.slice(0, 7)}</span>
                 {repo.committedAt &&
-                  `, ${new Date(repo.committedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+                  `, ${formatDay(repo.committedAt)}`}
               </span>
             </>
           )}
@@ -210,7 +210,7 @@ export default function GuidePage({ params }: { params: { id: string } }) {
             {explanation && (
               <details className="border-t border-line pt-6 text-sm text-muted">
                 <summary className="cursor-pointer rounded leading-6">
-                  AI wrote the explanation from {guide.filesRead.length} of {facts.fileCount.toLocaleString('en-IN')}{' '}
+                  AI wrote the explanation from {guide.filesRead.length} of {formatNumber(facts.fileCount)}{' '}
                   files, so check the code before relying on a detail. Show the files
                 </summary>
                 <div className="mt-4 flex flex-col items-start gap-1.5">

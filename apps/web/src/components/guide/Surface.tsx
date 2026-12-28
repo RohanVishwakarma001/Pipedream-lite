@@ -1,5 +1,5 @@
 import type { GuideFacts } from '@/types';
-import { timeAgo } from '@/lib/utils';
+import { formatNumber, timeAgo } from '@/lib/utils';
 import { FileLink, Section } from './parts';
 
 const FIRST = 12;
@@ -107,7 +107,7 @@ export function Activity({ repo }: { repo: GuideFacts['repo'] }) {
                     {p.login}
                   </a>
                   <span className="data flex-shrink-0 text-xs text-faint">
-                    {p.commits.toLocaleString('en-IN')} {p.commits === 1 ? 'commit' : 'commits'}
+                    {formatNumber(p.commits)} {p.commits === 1 ? 'commit' : 'commits'}
                   </span>
                 </li>
               ))}
@@ -141,7 +141,7 @@ export function Stats({ facts }: { facts: GuideFacts }) {
               <dt className="text-xs text-faint">{name}</dt>
               <dd className="data text-xl font-medium">
                 {name === 'Files' && facts.incomplete && '>'}
-                {typeof value === 'number' ? value.toLocaleString('en-IN') : value}
+                {typeof value === 'number' ? formatNumber(value) : value}
               </dd>
             </div>
           )

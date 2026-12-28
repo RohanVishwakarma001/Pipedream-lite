@@ -20,24 +20,24 @@ interface Flow {
 
 const H = 60;
 
-const razorpay = { mono: 'Rz', tint: '#5AA9FF', title: 'Razorpay Webhook', sub: 'payment.captured', ring: 1 } as const;
-const filter = { mono: 'If', tint: '#6EE7B7', title: 'Condition Filter', sub: 'amount >= ₹999', ring: 2 } as const;
+const stripe = { mono: 'St', tint: '#9A93FF', title: 'Stripe Webhook', sub: 'payment succeeded', ring: 1 } as const;
+const filter = { mono: 'If', tint: '#6EE7B7', title: 'Condition Filter', sub: 'amount >= $50', ring: 2 } as const;
 const whatsapp = {
-  mono: 'Wa', tint: '#25D366', title: 'WhatsApp API', sub: 'order_confirmed_hi', ring: 3,
+  mono: 'Wa', tint: '#25D366', title: 'WhatsApp API', sub: 'order_confirmed', ring: 3,
   result: ['200 OK', '118ms'] as [string, string],
 } as const;
-const shiprocket = {
-  mono: 'Sr', tint: '#F4F4F5', title: 'Shiprocket AWB', sub: 'ORD-88241', ring: 3,
+const shippo = {
+  mono: 'Sp', tint: '#F4F4F5', title: 'Shippo Label', sub: 'ORD-88241', ring: 3,
   result: ['201 Created', '342ms'] as [string, string],
 } as const;
 
 const WIDE: Flow = {
   viewBox: '-2 -2 684 292',
   nodes: [
-    { ...razorpay, x: 0, y: 58, w: 186 },
+    { ...stripe, x: 0, y: 58, w: 186 },
     { ...filter, x: 246, y: 112, w: 176 },
     { ...whatsapp, x: 490, y: 14, w: 190 },
-    { ...shiprocket, x: 490, y: 190, w: 190 },
+    { ...shippo, x: 490, y: 190, w: 190 },
   ],
   edges: [
     { d: 'M186 88 C222 88 210 142 246 142', step: 1 },
@@ -49,10 +49,10 @@ const WIDE: Flow = {
 const NARROW: Flow = {
   viewBox: '-2 -2 344 342',
   nodes: [
-    { ...razorpay, x: 0, y: 0, w: 186 },
+    { ...stripe, x: 0, y: 0, w: 186 },
     { ...filter, x: 82, y: 112, w: 176 },
-    { ...whatsapp, x: 0, y: 236, w: 166, sub: 'order_conf_hi' },
-    { ...shiprocket, x: 174, y: 236, w: 166 },
+    { ...whatsapp, x: 0, y: 236, w: 166 },
+    { ...shippo, x: 174, y: 236, w: 166 },
   ],
   edges: [
     { d: 'M93 60 C93 90 170 82 170 112', step: 1 },
@@ -67,7 +67,7 @@ function Diagram({ flow, className }: { flow: Flow; className?: string }) {
       viewBox={flow.viewBox}
       className={cn('h-auto w-full', className)}
       role="img"
-      aria-label="Example flow: a Razorpay webhook passes a condition filter, then sends a WhatsApp message and books a Shiprocket shipment."
+      aria-label="Example flow: a Stripe webhook passes a condition filter, then sends a WhatsApp message and buys a Shippo shipping label."
     >
       {flow.edges.map((e) => (
         <g key={e.d}>
@@ -119,7 +119,7 @@ export function FlowHero({ narrow = false }: { narrow?: boolean }) {
       {!narrow && <Diagram flow={WIDE} className="hidden sm:block" />}
       <Diagram flow={NARROW} className={cn('mx-auto max-w-[400px]', !narrow && 'sm:hidden')} />
       <figcaption className="mt-3 text-xs text-faint">
-        Example: one ₹1,499.00 payment, a Hindi order message and an air waybill.
+        Example: one $84.50 payment, an order message and a shipping label.
       </figcaption>
     </figure>
   );

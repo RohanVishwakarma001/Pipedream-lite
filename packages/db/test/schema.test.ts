@@ -18,6 +18,7 @@ afterAll(() => client.close());
 const pgError = (code: string) => expect.objectContaining({ cause: expect.objectContaining({ code }) });
 const UNIQUE = '23505';
 const FOREIGN_KEY = '23503';
+const CHECK = '23514';
 
 const one = <T>(rows: T[]): T => {
   expect(rows).toHaveLength(1);
@@ -36,7 +37,7 @@ async function seedTenant() {
   const version = one(await db.insert(s.workflowVersions).values({ workflowId: workflow.id, version: 1, graph }).returning());
   await db.update(s.workflows).set({ activeVersionId: version.id }).where(eq(s.workflows.id, workflow.id));
   const endpoint = one(await db.insert(s.webhookEndpoints)
-    .values({ workspaceId, workflowId: workflow.id, key: `key-${n}`, nodeType: 'razorpay.payment' }).returning());
+    .values({ workspaceId, workflowId: workflow.id, key: `key-${n}`, nodeType: 'stripe.payment' }).returning());
   return { workspaceId, connection, workflow, version, endpoint };
 }
 
@@ -48,6 +49,18 @@ const addStep = (t: Tenant, connectionId: string | null, nodeId = 'n1') =>
   });
 const addEvent = (t: Tenant, dedupeKey: string) =>
   db.insert(s.triggerEvents).values({ workspaceId: t.workspaceId, endpointId: t.endpoint.id, dedupeKey });
+
+describe('billing', () => {
+  const add = (slug: string, billingProvider: string | null, billingSubscriptionId: string | null) =>
+    db.insert(s.workspaces).values({ name: slug, slug, billingProvider, billingSubscriptionId });
+
+  it('allows a subscription ID once for each provider, and never without one', async () => {
+    await add('bill-1', 'stripe', 'sub_1');
+    await add('bill-2', 'razorpay', 'sub_1');
+    await expect(add('bill-3', 'stripe', 'sub_1')).rejects.toEqual(pgError(UNIQUE));
+    await expect(add('bill-4', null, 'sub_2')).rejects.toEqual(pgError(CHECK));
+  });
+});
 
 describe('webhook dedupe', () => {
   it('rejects the same event twice, and ON CONFLICT returns no row', async () => {

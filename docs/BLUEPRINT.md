@@ -1,4 +1,6 @@
-# "Pipedream for India": Engineering & MVP Blueprint
+# Pipedream-lite: Engineering & MVP Blueprint
+
+> **Audience changed on 29 Dec 2026:** the first version of this plan was for Indian businesses only. It is now for businesses in any country. India stays supported as one region among others. Code already written for India (`phone_in`, `inr`, `date_ist`) still works.
 
 > **Built so far (Days 1-7). Where the code differs from this document, the code is right:**
 > - Webhook ingress is its own app, `apps/hooks`, because the prototype still lives in `apps/api` until the dashboard API replaces it in Week 2.
@@ -9,9 +11,33 @@
 
 ## Context
 
-Global automation tools are expensive in INR and thin on Indian integrations. The goal is to turn the `Pipedream-lite` prototype into a multi-tenant SaaS for Indian D2C brands, agencies and startups, with an MVP launch in 30 days.
+Small online sellers run on several services that don't talk to each other: a payment service, a shop, a courier, a messaging app. When the link between them fails, a paid order goes missing and nobody notices. The goal is to turn the `Pipedream-lite` prototype into a multi-tenant SaaS for online stores, agencies and startups in any country, with an MVP launch in 30 days.
 
-**Decided with you:** convert this repo to a monorepo; launch with D2C integrations first; one person, full-time.
+**Decided with you:** convert this repo to a monorepo; launch with online-store integrations first; serve customers in every country; one person, full-time.
+
+### What "any country" means in practice
+
+| Area | Rule |
+|---|---|
+| Integrations | Launch with services used in many countries: Stripe, Shopify, WooCommerce, WhatsApp, Google Sheets, Slack. Add regional ones as packs when paying customers ask. |
+| Everything else | The HTTP step and generic webhook reach any service with an API, so no country is shut out on day one. |
+| Money | Store the amount with its currency. Never assume two decimals: JPY has none and KWD has three. |
+| Phone numbers | Store with the country code. Ask for the country only when the number lacks one. |
+| Time | Store and count in UTC. Show times in the reader's time zone, and format messages in the zone the workflow names. |
+| Language | The interface is in English first. Keep text out of the engine so it can be translated later. Messages to customers are in whatever language the user writes. |
+| Tax | One `tax_id` for VAT, GST or sales tax numbers. The billing provider works out the tax. |
+| Privacy | Build to GDPR, which covers most of what other laws ask for, then check each new market. |
+
+**Regional packs, in the order customers ask for them (nothing here is built)**
+
+| Region | Payments | Shipping and messaging |
+|---|---|---|
+| India | Razorpay | Shiprocket, Interakt, Gupshup |
+| Europe | Mollie, Adyen | Sendcloud |
+| Latin America | Mercado Pago | Melhor Envio (Brazil) |
+| Africa | Paystack, Flutterwave | ask the first customers |
+| South-East Asia | Xendit | ask the first customers |
+| US, Canada, UK, Australia | Stripe, PayPal, Square | Shippo, ShipStation, Twilio |
 
 **What approving this plan starts:** Days 1-3 only (section 6): the monorepo, database schema, crypto and CI. These need no vendor accounts. The rest is the roadmap.
 
@@ -28,8 +54,11 @@ Global automation tools are expensive in INR and thin on Indian integrations. Th
 | Live logs | SSE + Redis pub/sub, replacing Socket.io | The worker becomes a separate process, so in-process `io` stops working. |
 | Auth | Better Auth (email + Google) with its Drizzle adapter | No per-user fee, and data stays in our database. |
 | Billable task | One **successful action step**. Triggers, filters, delays, retries and failures are free. | Predictable for customers. |
+| Subscriptions | A merchant of record, such as Paddle or Lemon Squeezy | It sells on our behalf and handles VAT, GST and sales tax in each country. One person can't register for tax everywhere. Compare fees and payout countries before choosing. |
 
-Pricing check: order → WhatsApp + Shiprocket order + AWB + Sheets row = 4 tasks. Free covers about 125 such orders a month, Starter about 2,500, Growth about 12,500. Meta bills WhatsApp messages directly to the customer, so say so on the pricing page.
+Pricing check: order → WhatsApp + shipping label + Slack message + Sheets row = 4 tasks. Free covers about 125 such orders a month, Starter about 2,500, Growth about 12,500. Meta bills WhatsApp messages directly to the customer, so say so on the pricing page.
+
+**Prices:** set them in USD, and show local currency where the billing provider supports it. Decide before launch whether lower-income countries pay less; one worldwide price will be too high for some markets.
 
 ### What the prototype gives us
 
@@ -55,7 +84,7 @@ Pricing check: order → WhatsApp + Shiprocket order + AWB + Sheets row = 4 task
 ## 1. System architecture & data flow
 
 ```
-Razorpay ──POST /hooks/:key──▶ apps/api
+Stripe ────POST /hooks/:key──▶ apps/api
                                 1. read raw body (max 1 MB), look up endpoint
                                 2. verify HMAC on raw bytes ──✗──▶ 401
                                 3. ONE Postgres transaction:
@@ -79,8 +108,8 @@ Sweeper, every 30 s: re-enqueues anything Postgres says is due but Redis lost.
 
 ### Ingress rules
 
-- **Respond in under 300 ms (p99).** Razorpay treats a reply slower than 5 s as failed and resends.
-- **Return 200 for duplicates and paused workflows.** Razorpay retries non-2xx for 24 h, then *disables the customer's webhook*. A paused workflow must not cause that.
+- **Respond in under 300 ms (p99).** Vendors resend when a reply is slow: Shopify and Razorpay both allow 5 s.
+- **Return 200 for duplicates and paused workflows.** Vendors retry non-2xx, for up to three days at Stripe and 24 h at Razorpay, and Shopify and Razorpay then *switch off the customer's webhook*. A paused workflow must not cause that.
 - **Return 500 only if the Postgres commit failed.** The vendor's retry then helps us. If Redis is down after the commit, still return 200, because the sweeper delivers the run.
 - Mount `/hooks` with `express.raw({ type: '*/*', limit: '1mb' })` **before** `express.json()`.
 
@@ -130,6 +159,7 @@ Give the Redis producer a 1 s command timeout and disable its offline queue, so 
 
 | Source | Key |
 |---|---|
+| Stripe | the event's `id` (`evt_…`) |
 | Razorpay | `x-razorpay-event-id` (automatic retries keep it) |
 | Shopify | `X-Shopify-Webhook-Id` |
 | WooCommerce | `X-WC-Webhook-Delivery-ID` |
@@ -161,7 +191,7 @@ Never hash the body for generic webhooks: two identical payloads can both be leg
 ```ts
 import { sql } from 'drizzle-orm';
 import { pgTable, pgEnum, text, uuid, integer, boolean, jsonb, timestamp, date,
-  index, uniqueIndex, unique, primaryKey, foreignKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
+  index, uniqueIndex, unique, check, primaryKey, foreignKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { v7 as uuidv7 } from 'uuid';
 import type { Graph } from '@app/core';
 
@@ -195,10 +225,15 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   plan: planEnum('plan').notNull().default('free'),
-  gstin: text('gstin'), // for B2B tax invoices
-  razorpaySubscriptionId: text('razorpay_subscription_id').unique(),
+  taxId: text('tax_id'), // VAT, GST or sales tax number, for business invoices
+  billingProvider: text('billing_provider'), // who charges this customer: 'stripe', 'razorpay', …
+  billingSubscriptionId: text('billing_subscription_id'),
   createdAt: createdAt(), updatedAt: updatedAt(),
-});
+}, (t) => [
+  unique('workspaces_billing_uq').on(t.billingProvider, t.billingSubscriptionId),
+  // NULLs count as different, so a subscription without a provider would slip past the unique rule.
+  check('workspaces_billing_ck', sql`(${t.billingProvider} is null) = (${t.billingSubscriptionId} is null)`),
+]);
 
 export const workspaceMembers = pgTable('workspace_members', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
@@ -211,7 +246,7 @@ export const workspaceMembers = pgTable('workspace_members', {
 export const connections = pgTable('connections', {
   id: id(),
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-  provider: text('provider').notNull(), // 'whatsapp_cloud', 'shiprocket', …
+  provider: text('provider').notNull(), // 'whatsapp_cloud', 'shippo', …
   name: text('name').notNull(),
   externalAccountId: text('external_account_id'), // shop domain, WABA id
   secretEnc: text('secret_enc').notNull(), // "k1.iv.tag.ciphertext"
@@ -341,7 +376,7 @@ export const executionStepLogs = pgTable('execution_step_logs', {
 
 export const usagePeriods = pgTable('usage_periods', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-  periodStart: date('period_start').notNull(), // billing-cycle start, IST
+  periodStart: date('period_start').notNull(), // billing-cycle start, UTC
   tasksUsed: integer('tasks_used').notNull().default(0),
   tasksLimit: integer('tasks_limit').notNull(),
 }, (t) => [primaryKey({ columns: [t.workspaceId, t.periodStart] })]);
@@ -390,7 +425,7 @@ For connections, AAD is `` `${workspaceId}:${connectionId}` ``, so a ciphertext 
 export interface GraphNode {
   id: string;            // stable, never shown
   key: string;           // 'trigger', 'send_whatsapp': used in templates
-  type: string;          // 'razorpay.payment', 'whatsapp.send_template'
+  type: string;          // 'stripe.payment', 'whatsapp.send_template'
   name: string;
   config: Record<string, unknown>; // may contain {{templates}}
   connectionId?: string;
@@ -529,7 +564,10 @@ export function parsePath(path: string): string[] { // a.b[0]["First Name"]
 
 - **Resolves the parsed object, not a JSON string**, so customer data cannot break the structure.
 - **Missing values fail loudly.** The prototype inserted an empty string, which would send "Hi , your order…".
-- **India-specific filters:** `phone_in` (any format → `919876543210`), `paise_to_rupees`, `inr` (`₹1,23,456.00`), `date_ist:"dd MMM yyyy"`, `default:"Customer"`.
+- **Filters:** `default:"Customer"`; `phone:"GB"` (any format → `442079460958`); `from_minor:"USD"` (cents → dollars, and right for currencies without cents); `money:"EUR":"de"` (`1.234,50 €`); `date:"d MMM yyyy":"America/New_York":"es"`.
+- **A filter's argument can be a path**, so one workflow handles several currencies: `money:steps.trigger.payload.currency`.
+- **Stripe exceptions:** it sends ISK and UGX with two decimals although neither uses them. Write `from_minor:"2"` for those.
+- **Older India-only filters** (`phone_in`, `paise_to_rupees`, `inr`, `date_ist`) keep working. Don't offer them in the editor.
 - Renaming a step key in the editor rewrites every reference to it.
 
 ### Sandbox for code steps (`apps/sandbox`)
@@ -577,7 +615,7 @@ import type { z } from 'zod';
 import type { IncomingHttpHeaders } from 'node:http';
 
 interface NodeMeta {
-  type: `${string}.${string}`;     // 'razorpay.payment'; permanent once shipped
+  type: `${string}.${string}`;     // 'stripe.payment'; permanent once shipped
   name: string;
   description: string;
   icon: string;
@@ -632,46 +670,51 @@ export const defineAction = <Cred>() => <I extends z.ZodType>(n: ActionNode<I, C
 
 **Adding an app:** create `packages/integrations/src/<app>/`, export its nodes, add one line to `registry.ts`. The API serves `GET /api/integrations` with `z.toJSONSchema(node.input)`; the palette, config form and variable picker render from it. No frontend or engine change.
 
-### Example: Razorpay trigger
+### Example: Stripe trigger
 
 ```ts
-export const razorpayPayment = defineTrigger({
-  kind: 'trigger', type: 'razorpay.payment', delivery: 'per_workflow',
-  name: 'Razorpay payment', icon: 'razorpay',
-  description: 'Runs when a payment is captured or fails',
+export const stripePayment = defineTrigger({
+  kind: 'trigger', type: 'stripe.payment', delivery: 'per_workflow',
+  name: 'Stripe payment', icon: 'stripe',
+  description: 'Runs when a payment succeeds or fails',
   config: z.object({
-    events: z.array(z.enum(['payment.captured', 'payment.failed'])).min(1).default(['payment.captured']),
+    events: z.array(z.enum(['payment_intent.succeeded', 'payment_intent.payment_failed'])).min(1)
+      .default(['payment_intent.succeeded']),
   }),
-  setupGuide: 'Razorpay Dashboard → Webhooks → Add. Paste the URL and secret shown here.',
-  sampleOutput: { event: 'payment.captured', payload: { id: 'pay_1', amount: 49900, currency: 'INR',
-    email: 'asha@example.com', contact: '+919876543210', orderId: 'order_1', method: 'upi', notes: {} } },
+  setupGuide: 'In Stripe, add a webhook endpoint with the URL shown here, then paste its signing secret back.',
+  sampleOutput: { event: 'payment_intent.succeeded', payload: { id: 'pi_1', amount: 8450, currency: 'usd',
+    email: 'alex@example.com', metadata: { order: 'ORD-88241' } } },
 
   verify({ raw, headers, secret }) {
-    const given = headers['x-razorpay-signature'];
-    if (!secret || typeof given !== 'string') return false; // no secret means reject, never accept
-    const want = Buffer.from(createHmac('sha256', secret).update(raw).digest('hex'));
-    const got = Buffer.from(given);
-    return want.length === got.length && timingSafeEqual(want, got);
+    const header = headers['stripe-signature']; // "t=1798765432,v1=…,v1=…"
+    if (!secret || typeof header !== 'string') return false; // no secret means reject, never accept
+    const parts = header.split(',').map((x) => x.split('=') as [string, string]);
+    const t = parts.find(([k]) => k === 't')?.[1];
+    if (!t || !(Math.abs(Date.now() / 1000 - Number(t)) <= 300)) return false; // stops old requests being replayed
+    const want = createHmac('sha256', secret).update(`${t}.`).update(raw).digest();
+    return parts.some(([k, v]) => { // two v1 values while a secret is being replaced
+      const got = Buffer.from(k === 'v1' && v ? v : '', 'hex');
+      return got.length === want.length && timingSafeEqual(want, got);
+    });
   },
 
-  parse({ raw, headers, config }) {
-    const body = JSON.parse(raw.toString('utf8'));
-    const p = body?.payload?.payment?.entity;
-    if (!p || !config.events.includes(body.event)) return null;
-    const eventId = headers['x-razorpay-event-id'];
+  parse({ raw, config }) {
+    const event = JSON.parse(raw.toString('utf8'));
+    const p = event?.data?.object;
+    if (!p || !config.events.includes(event.type)) return null;
     return {
-      dedupeKey: typeof eventId === 'string' ? eventId : `${body.event}:${p.id}`,
-      output: { event: body.event, payload: {
-        id: p.id, amount: p.amount /* paise */, currency: p.currency, status: p.status,
-        email: p.email, contact: p.contact, orderId: p.order_id, method: p.method,
-        notes: p.notes, errorCode: p.error_code, errorDescription: p.error_description,
+      dedupeKey: event.id,
+      output: { event: event.type, payload: {
+        id: p.id, amount: p.amount /* smallest unit */, currency: p.currency, status: p.status,
+        email: p.receipt_email, metadata: p.metadata,
+        errorCode: p.last_payment_error?.code, errorMessage: p.last_payment_error?.message,
       } },
     };
   },
 });
 ```
 
-Razorpay does not guarantee event order, so a workflow must never assume `authorized` arrives before `captured`.
+Stripe and Razorpay don't guarantee event order, so a workflow must never assume one event arrives before another. The India pack's Razorpay trigger has the same shape: HMAC-SHA256 of the raw body, compared with `x-razorpay-signature`.
 
 ### Example: WhatsApp Cloud API action
 
@@ -685,12 +728,12 @@ export const whatsappSendTemplate = defineAction<WaCred>()({
   retrySafety: 'unsafe', // we have no idempotency key to rely on here
   billable: true, timeoutMs: 15_000,
   input: z.object({
-    to: z.string().regex(/^\d{10,15}$/, 'Use country code + number, for example 919876543210'),
+    to: z.string().regex(/^\d{10,15}$/, 'Use country code + number, for example 14155552671'),
     template: z.string().min(1),
     language: z.string().default('en'),
     bodyParams: z.array(z.coerce.string().min(1)).default([]),
   }),
-  sampleOutput: { messageId: 'wamid.XXX', to: '919876543210' },
+  sampleOutput: { messageId: 'wamid.XXX', to: '14155552671' },
 
   async run({ input, credentials, fetch, signal }) {
     let res: Response;
@@ -731,14 +774,21 @@ export const whatsappSendTemplate = defineAction<WaCred>()({
 | Integration | Approach | Watch out for |
 |---|---|---|
 | Webhook | Optional HMAC secret | Show the last payload to build mappings from |
-| Razorpay | User pastes our URL and secret | "Retry" in their simulator creates a *new* event ID; that isn't a dedupe bug |
+| Stripe | User adds our URL in Stripe and pastes the signing secret back | Check the timestamp too, with 5 minutes allowed. Amounts are in the smallest unit, and API requests are form-encoded, not JSON. |
 | WooCommerce | User adds a webhook in wp-admin | Creating one sends a test ping; confirm its format |
 | Shopify | OAuth app from the Dev Dashboard, `delivery: 'app'`, routed by shop domain | New admin-created custom apps ended 1 Jan 2026. A public listing needs review, so begin with custom distribution for beta stores. Confirm customer-data access rules. |
 | WhatsApp Cloud | User brings their own token and phone number ID | Avoids Meta review at launch. Embedded Signup comes later. |
-| Shiprocket | API-user email + password, two actions: create order, assign AWB | Token lasts 240 h, so refresh at day 8 and on 401. `unsafe` until a lookup by order ID before retrying is built. |
+| Shippo | API key, two actions: compare rates, buy a label | Buying costs money, so it is `unsafe` until a lookup before retrying is built. A label can still be `QUEUED` in a successful reply; wait for `SUCCESS`. Confirm which countries it can ship from. |
 | Google Sheets | OAuth with `drive.file` + Google Picker | Non-sensitive scope, so lighter verification. Append is `unsafe`; "update or insert by key column" is `safe`. |
 
-**After launch:** Facebook Lead Ads (needs App Review + Business Verification) → Zoho CRM → Interakt/Gupshup → Tally. Tally runs on the customer's own PC, so it needs a desktop connector. Treat it as a separate project.
+**After launch:** Facebook Lead Ads (needs App Review + Business Verification) → HubSpot → the first regional pack.
+
+**Choosing the first pack:** count requests from paying customers, not visits. Build a region's payment and shipping service together, because one without the other rarely completes a workflow.
+
+**Already known about the India pack**
+- Razorpay: "Retry" in its simulator creates a *new* event ID; that isn't a dedupe bug.
+- Shiprocket: signs in with an API user's email and password. The token lasts 240 h, so refresh at day 8 and on 401. `unsafe` until a lookup by order ID before retrying is built.
+- Tally runs on the customer's own PC, so it needs a desktop connector. Treat it as a separate project.
 
 ---
 
@@ -765,21 +815,22 @@ docs/           BLUEPRINT.md, RUNBOOK.md
 ```
 
 - **Dependency rule (linted):** `core` imports nothing internal; `integrations` may import `core` only; `web` never imports `db`, `engine` or `crypto`.
-- **Hosting:** one VM in Mumbai (`ap-south-1`) running Caddy, web, api, worker, sandbox and Redis in Compose, plus **managed Postgres** with point-in-time recovery in the same region. No Kubernetes. Add workers by running another container.
+- **Hosting:** one VM in one region, near most of the beta users, running Caddy, web, api, worker, sandbox and Redis in Compose, plus **managed Postgres** with point-in-time recovery in the same region. No Kubernetes. Add workers by running another container. Webhooks tolerate the extra distance, since vendors allow seconds. The dashboard feels it more, so serve static files from a CDN. A second region comes later, when customers ask for their data to stay in one place.
 - **Redis:** `maxmemory-policy noeviction` and AOF on. Any other eviction policy can silently delete jobs.
-- **Privacy:** payloads contain customers' personal data. Redact logs, honour retention, support workspace deletion. Get legal advice on DPDP Act duties before launch.
+- **Privacy:** payloads contain customers' personal data. Redact logs, honour retention, support workspace deletion. Offer a data processing agreement and a list of the companies that handle data for us. Say where data is stored: moving EU data elsewhere needs legal safeguards such as standard contractual clauses. Get legal advice on GDPR (EU and UK), CCPA (California), LGPD (Brazil) and the DPDP Act (India) before launch.
 
 ---
 
 ## 6. 30-day checklist
 
 ### Day 1: start anything that waits on others
-- [ ] Razorpay business account + KYC, with Subscriptions enabled
+- [ ] Billing: pick a merchant of record that can pay out to your country, and finish its business checks
+- [ ] Stripe account in test mode, for the first trigger. Accounts aren't open to every country, so check yours
 - [ ] Domain, privacy policy and terms pages (OAuth reviews require them)
 - [ ] Google Cloud OAuth app and brand verification
-- [ ] Shopify Dev Dashboard app; Shiprocket API user; WhatsApp test number and one approved template
+- [ ] Shopify Dev Dashboard app; Shippo test key; WhatsApp test number and one approved template
 - [ ] Meta Business Verification (for Lead Ads later)
-- [ ] Line up 3-5 D2C brands as beta users
+- [ ] Line up 3-5 online stores as beta users, in at least two countries with different currencies
 
 ### Week 1 (Days 1-7): a durable engine, no UI
 - [x] **D1-3 (approved by this plan)**: Turborepo; move `client/` and `server/` into place; Drizzle schema + first migration; `crypto`; env validation; CI for typecheck, lint, tests
@@ -792,30 +843,30 @@ docs/           BLUEPRINT.md, RUNBOOK.md
 ### Week 2 (Days 8-14): tenancy, first integrations, the editor
 - [ ] D8-9: Better Auth, workspaces, roles, `forWorkspace`, cross-tenant tests
 - [ ] D10: Connections API (encrypt, test, mask, delete-in-use check)
-- [ ] D11: Razorpay trigger + WhatsApp action
+- [ ] D11: Stripe trigger + WhatsApp action
 - [ ] D12-14: Port the canvas; schema-generated config form; variable picker; draft / publish / rollback
 
-**Ship gate:** a Razorpay *test-mode* payment sends a real WhatsApp message through a workflow built entirely in the UI.
+**Ship gate:** a Stripe *test-mode* payment sends a real WhatsApp message through a workflow built entirely in the UI.
 
-### Week 3 (Days 15-21): D2C integrations and visibility
+### Week 3 (Days 15-21): online-store integrations and visibility
 - [ ] D15: WooCommerce trigger
-- [ ] D16-17: Shiprocket create order + assign AWB, token refresh
+- [ ] D16-17: Shippo compare rates + buy label
 - [ ] D18: Google Sheets with Picker
 - [ ] D19-20: Shopify OAuth + `orders/create`
 - [ ] D21: Run history, live logs over SSE, replay, `needs_review` actions, failure emails
 
-**Ship gate:** a store order → Shiprocket AWB → WhatsApp → Sheets row, and a failed step can be replayed from the UI.
+**Ship gate:** a store order → shipping label → WhatsApp → Sheets row, and a failed step can be replayed from the UI.
 
 ### Week 4 (Days 22-30): billing, hardening, launch
-- [ ] D22-23: Quotas, `held_quota`, usage meter, 80 % / 100 % emails; Razorpay Subscriptions with GST invoices
+- [ ] D22-23: Quotas, `held_quota`, usage meter, 80 % / 100 % emails; subscriptions and tax invoices through the billing provider
 - [ ] D24: Code step + sandbox container, with escape and resource tests
 - [ ] D25: Per-tenant throttling, API rate limits, security review
 - [ ] D26: Production deploy, backups **and a tested restore**, Sentry, queue alerts, status page on `Downtime.so`
-- [ ] D27: 6 ready-made templates (COD confirmation, payment-failed recovery, order shipped, …)
+- [ ] D27: 6 ready-made templates (order confirmation, payment-failed recovery, order shipped, …)
 - [ ] D28-29: Beta users live; fix what they hit
 - [ ] D30: Launch
 
-**Ship gate:** 50 webhooks/s with p99 under 300 ms, no lost runs, and at least 3 beta brands with live traffic.
+**Ship gate:** 50 webhooks/s with p99 under 300 ms, no lost runs, and at least 3 beta stores with live traffic, in at least two currencies.
 
 **If you fall behind, cut in this order:** code step → Shopify (WooCommerce stays) → live logs (poll instead) → Subscriptions (send payment links manually). **Never cut** dedupe, encryption, tenant tests, the sweeper or backups.
 
@@ -847,9 +898,11 @@ docs/           BLUEPRINT.md, RUNBOOK.md
 ## Facts checked, and still to confirm
 
 **Checked on 28 Dec 2026**
+- Stripe, on 29 Dec 2026: [three days of retries, no guaranteed order, signature steps](https://docs.stripe.com/webhooks); [currencies and their decimals](https://docs.stripe.com/currencies)
+- Shippo, on 29 Dec 2026: [label statuses and API key format](https://docs.goshippo.com/api-reference/transaction)
 - Razorpay: [5 s timeout, 24 h retries, webhook disabling, event ID](https://razorpay.com/docs/webhooks/best-practices.md); [simulator retries](https://razorpay.com/docs/webhooks/validate-test.md)
-- Shopify: [dedupe and HMAC](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries); [end of new legacy custom apps](https://changelog.shopify.com/posts/legacy-custom-apps-can-t-be-created-after-january-1-2026)
+- Shopify: [5 s limit, 8 retries, then removal](https://shopify.dev/docs/apps/build/webhooks/troubleshooting-webhooks); [dedupe and HMAC](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries); [end of new legacy custom apps](https://changelog.shopify.com/posts/legacy-custom-apps-can-t-be-created-after-january-1-2026)
 - [isolated-vm status and version table](https://github.com/laverdet/isolated-vm); [BullMQ job IDs](https://docs.bullmq.io/guide/jobs/job-ids)
 - [Shiprocket token lifetime](https://support.shiprocket.in/support/solutions/articles/43000337456); [Google `drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth); [Meta lead retrieval requirements](https://developers.facebook.com/docs/marketing-api/guides/lead-ads/retrieving)
 
-**Confirm while building:** Shiprocket rate limits (no published number found) and duplicate-order behaviour; WooCommerce ping format and header names; Shopify customer-data approval; WhatsApp error codes and any idempotency support; Meta review times.
+**Confirm while building:** every service in the regional packs table (listed from general knowledge, not checked); merchant-of-record fees and payout countries; Shippo's rate limits and origin countries; Shiprocket rate limits (no published number found) and duplicate-order behaviour; WooCommerce ping format and header names; Shopify customer-data approval; WhatsApp error codes and any idempotency support; Meta review times.

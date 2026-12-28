@@ -470,7 +470,7 @@ export function PipelineCanvas({
             <div className="text-center">
               <h2 className="text-lg font-semibold">Start with a webhook</h2>
               <p className="mx-auto mt-1.5 max-w-[34ch] text-sm text-muted">
-                It gives this pipeline a URL. Paste that into Razorpay, Shopify or your own app.
+                It gives this pipeline a URL. Paste that into Stripe, Shopify or your own app.
               </p>
               {!readOnly && (
                 <Button

@@ -1,6 +1,6 @@
 # Pipedream-lite
 
-> **In transition.** This repo is becoming a multi-tenant automation platform for Indian businesses. The plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md). `apps/` still holds the original prototype described below; `packages/` holds the new foundation.
+> **In transition.** This repo is becoming a multi-tenant automation platform for businesses anywhere. The plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md). `apps/` still holds the original prototype described below; `packages/` holds the new foundation.
 >
 > **Do not open sign-ups to people you don’t trust.** Accounts keep each user’s pipelines private through the API, but any signed-in user can run JavaScript in the server, and that sandbox is not a security boundary. Set `SIGNUPS_ENABLED=false` once you have your own account.
 
@@ -182,6 +182,22 @@ Each guide has a flow chart written by the AI, a code map drawn from the project
 | `ALL`  | `/webhook/:webhookKey` | Trigger a deployed pipeline |
 
 Send an `Idempotency-Key` header to make retries safe: for 24 hours, the same key returns the first run instead of starting another. `429` and `503` answers include `Retry-After`.
+
+---
+
+## Money, phones and dates in templates
+
+Workflows on the new platform can format values for any country. Text in quotes is fixed; an unquoted path is read from the data, so one workflow can take several currencies.
+
+| Template | Result |
+|----------|--------|
+| `{{steps.trigger.amount \| from_minor:"USD" \| money:"USD"}}` | `8450` → `$84.50` |
+| `{{steps.trigger.total \| money:steps.trigger.currency}}` | uses the order’s own currency |
+| `{{steps.trigger.total \| money:"EUR":"de"}}` | `1234.5` → `1.234,50 €` |
+| `{{steps.trigger.phone \| phone:"GB"}}` | `020 7946 0958` → `442079460958` |
+| `{{steps.trigger.at \| date:"d MMM yyyy, HH:mm":"America/New_York"}}` | local time, daylight saving included |
+
+Add a language after the time zone for month and day names, such as `"es"`. The prototype in `apps/api` doesn’t have these filters.
 
 ---
 

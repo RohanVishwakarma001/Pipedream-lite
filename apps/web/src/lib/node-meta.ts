@@ -28,6 +28,12 @@ export interface Brand {
 }
 
 const BRANDS: Array<Brand & { match: RegExp }> = [
+  { match: /\bstripe\b/i, mono: 'St', tint: '#9A93FF', name: 'Stripe' },
+  { match: /paypal/i, mono: 'Pp', tint: '#7DB3FF', name: 'PayPal' },
+  { match: /shippo/i, mono: 'Sp', tint: '#F4F4F5', name: 'Shippo' },
+  { match: /woocommerce/i, mono: 'Wo', tint: '#C08BE0', name: 'WooCommerce' },
+  { match: /hubspot/i, mono: 'Hs', tint: '#FF9A7A', name: 'HubSpot' },
+  { match: /twilio/i, mono: 'Tw', tint: '#FF7A8A', name: 'Twilio' },
   { match: /razorpay|\brzp\b/i, mono: 'Rz', tint: '#5AA9FF', name: 'Razorpay' },
   { match: /whatsapp|graph\.facebook\.com/i, mono: 'Wa', tint: '#25D366', name: 'WhatsApp' },
   { match: /shiprocket/i, mono: 'Sr', tint: '#F4F4F5', name: 'Shiprocket' },
