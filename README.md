@@ -1,5 +1,9 @@
 # Pipedream-lite
 
+> **In transition.** This repo is becoming a multi-tenant automation platform for Indian businesses. The plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md). `apps/` still holds the original prototype described below; `packages/` holds the new foundation.
+>
+> **Do not expose the prototype to untrusted users.** It has no login, and its code sandbox is not a security boundary.
+
 A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto a canvas, wire them together, deploy, and trigger your workflow with an HTTP request — with versioning, rollbacks, live execution logs, run history, and exportable standalone scripts.
 
 > Project 02 of 05 from the *DevTools Blueprint* portfolio series.
@@ -16,7 +20,7 @@ A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto
 - 🧪 **Test runs** — execute a pipeline against a custom JSON payload without deploying
 - 📊 **Run history & stats** — paginated run history with success rate and average duration
 - 📦 **Export** — download any pipeline as a standalone Node.js script
-- 🔒 **Sandboxed transforms** — user JavaScript runs in an isolated sandbox
+- 🧩 **JavaScript transforms** — reshape data with your own code (trusted users only)
 - 🔁 **Background processing** — runs are queued and processed via BullMQ + Redis
 
 ---
@@ -27,28 +31,28 @@ A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto
 |----------|--------------|
 | **Client**   | Next.js 14 (App Router), React 18, React Flow v11, Monaco Editor, Framer Motion, SWR, Socket.io-client, Tailwind CSS, Lucide |
 | **Server**   | Express, Prisma ORM, PostgreSQL, Redis, BullMQ, Socket.io, Zod, TypeScript |
-| **Infra**    | Docker Compose (PostgreSQL 15 + Redis 7) |
+| **Infra**    | Docker Compose (PostgreSQL 17 + Redis 7) |
 
 ---
 
 ## Architecture
 
 ```
-Pipedream-lite/
-├── docker-compose.yml          # PostgreSQL 15 + Redis 7
-├── client/                     # Next.js 14 app (port 3000)
-│   └── src/
-│       ├── app/pipelines/      # list, new, [id] editor, [id]/logs
-│       ├── components/pipeline/# PipelineCanvas, NodePalette, NodeConfigPanel, ExecutionLogViewer, nodes/
-│       ├── hooks/              # useWebSocket
-│       └── lib/                # api client, utils
-└── server/                     # Express API + worker (port 4000)
-    ├── prisma/schema.prisma    # Pipeline, PipelineVersion, PipelineRun, NodeExecution
-    └── src/
-        ├── routes/             # pipelines, webhooks
-        ├── services/           # executionEngine, sandboxExecutor, cycleDetection, exportService
-        ├── workers/            # pipelineWorker (BullMQ)
-        └── lib/                # prisma, redis, socket
+apps/
+  web/        Next.js app (port 3000)
+  api/        prototype Express API + worker, Prisma (port 4000)
+  hooks/      new: receives webhooks (port 4001)
+  worker/     new: runs workflows and recovers lost work
+packages/
+  core/       workflow graph, planning, templates and filters
+  engine/     durable execution: claim, retry, sweep, queue
+  integrations/ adapter types, registry and built-in steps
+  http/       fetch that blocks internal addresses
+  db/         Drizzle schema, migrations and client for the new platform
+  crypto/     AES-256-GCM encryption for stored credentials
+  config/     shared tsconfig and environment validation
+infra/        Docker Compose for local Postgres and Redis
+docs/         BLUEPRINT.md
 ```
 
 **Data model:** A `Pipeline` owns many `PipelineVersion`s (immutable snapshots of nodes + edges). Triggering a deployed pipeline creates a `PipelineRun`, which records one `NodeExecution` per node — including input, output, status, and duration.
@@ -74,32 +78,25 @@ Pipedream-lite/
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+
-- [Docker](https://www.docker.com/) & Docker Compose
+- [Node.js](https://nodejs.org/) 24 and [pnpm](https://pnpm.io/) 12
+- [Docker](https://www.docker.com/) with Compose
 
-### 1. Start PostgreSQL + Redis
+### Run it
 
 ```bash
-docker-compose up -d
+pnpm install
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.local.example apps/web/.env.local
+pnpm infra:up                              # Postgres + Redis
+pnpm --filter @app/api prisma:push         # prototype database
+pnpm dev                                   # web on :3000, api on :4000
 ```
 
-### 2. Run the server
+For the new schema:
 
 ```bash
-cd server
-cp .env.example .env        # adjust if needed
-npm install
-npm run db:push             # apply Prisma schema
-npm run dev                 # → http://localhost:4000
-```
-
-### 3. Run the client
-
-```bash
-cd client
-cp .env.local.example .env.local
-npm install
-npm run dev                 # → http://localhost:3000
+cp packages/db/.env.example packages/db/.env
+pnpm db:migrate
 ```
 
 Open **http://localhost:3000** and start building.
@@ -108,7 +105,7 @@ Open **http://localhost:3000** and start building.
 
 ## Configuration
 
-### Server (`server/.env`)
+### Server (`apps/api/.env`)
 
 ```env
 DATABASE_URL="postgresql://pipedream:pipedream@localhost:5432/pipedream"
@@ -118,9 +115,9 @@ CLIENT_URL="http://localhost:3000"
 NODE_ENV="development"
 ```
 
-### Client (`client/.env.local`)
+### Client (`apps/web/.env.local`)
 
-Set the API base URL (see `client/.env.local.example`) to point at the server, e.g. `http://localhost:4000`.
+Set the API base URL (see `apps/web/.env.local.example`) to point at the server, e.g. `http://localhost:4000`.
 
 ---
 
@@ -154,15 +151,13 @@ Base URL: `http://localhost:4000`
 
 ---
 
-## Server Scripts
+## Scripts
 
 ```bash
-npm run dev          # start with hot reload (ts-node-dev)
-npm run build        # compile TypeScript to dist/
-npm run start        # run the compiled build
-npm run db:push      # push Prisma schema to the database
-npm run db:studio    # open Prisma Studio
-npm run db:migrate   # create/apply a migration
+pnpm check         # typecheck, lint, test and build everything
+pnpm test          # tests only; no Docker needed
+pnpm db:generate   # create a migration after editing packages/db/src/schema.ts
+pnpm db:migrate    # apply migrations
 ```
 
 ---

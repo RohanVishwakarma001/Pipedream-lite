@@ -1,0 +1,26 @@
+{
+  "name": "@app/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@app/config": "workspace:*",
+    "@app/crypto": "workspace:*",
+    "@app/db": "workspace:*",
+    "@app/engine": "workspace:*",
+    "@app/integrations": "workspace:*",
+    "pino": "^10.4.0",
+    "tsx": "^4.23.16",
+    "@app/http": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0"
+  }
+}
