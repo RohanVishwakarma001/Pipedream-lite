@@ -146,9 +146,15 @@ function PipelineEditor({ id }: { id: string }) {
   const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
+  // The saved version on the canvas. Deploy names it, so what goes live is always what you see.
+  const shownVersionId = useRef<string>();
+  // A save that failed here may still reach the server later. Reloading could then replace newer work with it.
+  const keepCanvas = useRef(false);
+
   const loadVersion = (data: any) => {
     const v = currentVersion(data);
-    if (v && !isDirty) {
+    if (v && !isDirty && !keepCanvas.current) {
+      shownVersionId.current = v.id;
       setCurrentNodes(v.nodes || []);
       setCurrentEdges(v.edges || []);
     }
@@ -247,9 +253,11 @@ function PipelineEditor({ id }: { id: string }) {
       mutate();
       mutateVersions();
       pendingTest.current = null;
+      shownVersionId.current = savedVersionId;
       showToast('Saved');
       return savedVersionId;
     } catch (e: any) {
+      keepCanvas.current = true;
       showToast(e.message, 'error');
       return null;
     } finally {
@@ -258,15 +266,11 @@ function PipelineEditor({ id }: { id: string }) {
   };
 
   const handleDeploy = async () => {
-    let versionId: string | undefined;
-    if (isDirty) {
-      const saved = await handleSave();
-      if (!saved) return; // Deploying now would put the previous version live.
-      versionId = saved;
-    }
+    // If the save failed, deploying now would put the previous version live.
+    if (isDirty && !(await handleSave())) return;
     setDeploying(true);
     try {
-      const result = await api.pipelines.deploy(id, versionId);
+      const result = await api.pipelines.deploy(id, shownVersionId.current);
       mutate();
       mutateKey('pipelines');
       showToast(`Deployed v${result.version}. The webhook is live.`);
@@ -309,6 +313,7 @@ function PipelineEditor({ id }: { id: string }) {
   const handleRollback = async (versionId: string, version: number) => {
     try {
       await api.pipelines.rollback(id, versionId);
+      keepCanvas.current = false;
       mutate();
       mutateVersions();
       setShowVersions(false);
