@@ -3,13 +3,15 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startTestDatabase } from './support';
 
-const queue = vi.hoisted(() => ({ jobs: [] as any[], fail: false }));
+const queue = vi.hoisted(() => ({ jobs: [] as any[], ids: new Set<string>(), fail: false, onAdd: null as null | ((job: any) => Promise<void>) }));
 vi.mock('bullmq', () => ({
   Queue: class {
     on() {}
-    async add(_name: string, job: unknown) {
+    async add(_name: string, job: unknown, opts: { jobId: string }) {
       if (queue.fail) throw new Error('queue down');
-      queue.jobs.push(job);
+      if (!queue.ids.has(opts.jobId)) queue.jobs.push(job); // like BullMQ
+      queue.ids.add(opts.jobId);
+      await queue.onAdd?.(job);
     }
   },
   Worker: class {},
@@ -89,8 +91,7 @@ describe('webhooks', () => {
     const before = queue.jobs.length;
 
     const together = await Promise.all([send('a'), send('a'), send('a')]);
-    expect(together.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(1);
-    for (const r of together) expect([200, 409]).toContain(r.status);
+    expect(together.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(queue.jobs.length).toBe(before + 1);
 
     const again = await (await send('a')).json();
@@ -119,6 +120,76 @@ describe('webhooks', () => {
     const retried = await send();
     expect(retried.status).toBe(200);
     expect(await retried.json()).not.toHaveProperty('duplicate');
+  });
+
+  it('never runs a job after telling the sender it failed, nor fails one that has started', async () => {
+    const { runPipelineJob } = await import('../src/workers/pipelineWorker');
+    const p = await deployed();
+    const send = () => call(`/webhook/${p.webhookKey}`, { body: {}, headers: { 'idempotency-key': 'lost' } });
+    const steps = (runId: string) => prisma.nodeExecution.count({ where: { runId } });
+
+    // Redis took the job but its answer was lost, and no worker has started it yet.
+    queue.onAdd = async () => {
+      throw new Error('Command timed out');
+    };
+    expect((await send()).status).toBe(503);
+    const givenUp = queue.jobs.at(-1);
+    await runPipelineJob({ data: givenUp });
+    expect(await steps(givenUp.runId)).toBe(0);
+
+    // The same, but a worker got to it first.
+    queue.onAdd = async (job) => {
+      await runPipelineJob({ data: job });
+      throw new Error('Command timed out');
+    };
+    const res = await send();
+    queue.onAdd = null;
+    expect(res.status).toBe(200);
+    const { runId } = await res.json();
+    expect(runId).not.toBe(givenUp.runId);
+    expect(await prisma.pipelineRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'SUCCESS' });
+
+    // A finished run is neither queued nor run again.
+    const before = queue.jobs.length;
+    expect(await (await send()).json()).toMatchObject({ duplicate: true, runId });
+    expect(queue.jobs.length).toBe(before);
+    await runPipelineJob({ data: queue.jobs.at(-1) });
+    expect(await steps(runId)).toBe(1);
+  });
+
+  it('queues the first run again if the server stopped before queueing it', async () => {
+    const p = await deployed();
+    const send = () => call(`/webhook/${p.webhookKey}`, { body: { a: 1 }, headers: { 'idempotency-key': 'crash' } });
+    const { runId } = await (await send()).json();
+    queue.jobs.pop();
+    queue.ids.delete(runId);
+    expect(await (await send()).json()).toMatchObject({ duplicate: true, runId });
+    expect(queue.jobs.at(-1)).toMatchObject({ runId, triggerPayload: { body: { a: 1 } } });
+
+    await prisma.pipelineRun.update({ where: { id: runId }, data: { startedAt: new Date(Date.now() - 25 * 60 * 60_000) } });
+    expect((await (await send()).json()).runId).not.toBe(runId); // the key has expired
+  });
+
+  it('starts one test run per key', async () => {
+    const p = await deployed();
+    const test = (key: string) =>
+      call(`/api/pipelines/${p.id}/test`, { body: { payload: {} }, headers: { 'idempotency-key': key } }).then((r) => r.json());
+    const first = await test('k');
+    expect(await test('k')).toMatchObject({ runId: first.runId, duplicate: true });
+    expect((await test('other')).runId).not.toBe(first.runId);
+  });
+
+  it('deploys the version it is told to', async () => {
+    const p = await deployed();
+    const save = async (name: string) =>
+      (await call(`/api/pipelines/${p.id}`, { method: 'PUT', body: { name: 'Orders', nodes: [node(name)], edges: [] } })).json();
+    const { savedVersionId } = await save('mine');
+    await save('arrived late');
+    expect((await call(`/api/pipelines/${p.id}/deploy`, { body: { versionId: savedVersionId } })).status).toBe(200);
+    await call(`/webhook/${p.webhookKey}`, { body: {} });
+    expect(queue.jobs.at(-1).nodes[0].name).toBe('mine');
+    const other = await deployed('Other');
+    expect((await call(`/api/pipelines/${other.id}/deploy`, { body: { versionId: savedVersionId } })).status).toBe(400);
   });
 
   it('limits each webhook separately', async () => {
@@ -176,6 +247,26 @@ describe('pipeline list', () => {
         .on('error', reject);
     });
     expect(encoding).toBe('br');
+  });
+});
+
+describe('small fixes', () => {
+  it('accepts a timeout with a fraction', async () => {
+    const { executePipeline } = await import('../src/services/executionEngine');
+    const p = await deployed('Timeout');
+    const run = await prisma.pipelineRun.create({ data: { pipelineId: p.id, versionId: p.versions[0].id, trigger: {} } });
+    const step = { ...node('http'), type: 'http_request', config: { url: `${base}/health`, timeout: 5000.5 } };
+    await executePipeline(p.id, p.versions[0].id, run.id, [step] as never, [], {} as never);
+    const { error, output } = await prisma.nodeExecution.findFirstOrThrow({ where: { runId: run.id } });
+    expect(error).toBeNull();
+    expect(output).toHaveProperty('status');
+  });
+
+  it('never logs the Redis password', async () => {
+    const { describeError } = await import('../src/lib/log');
+    const err = Object.assign(new Error('WRONGPASS'), { command: { name: 'auth', args: ['hunter2'] } });
+    expect(JSON.stringify(describeError(err))).toContain('WRONGPASS');
+    expect(JSON.stringify(describeError(err))).not.toContain('hunter2');
   });
 });
 

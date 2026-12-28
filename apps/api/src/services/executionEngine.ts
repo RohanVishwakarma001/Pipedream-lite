@@ -24,7 +24,7 @@ async function runNode(
     case 'http_request': {
       const url = interpolateString(cfg.url || '', input);
       const method = cfg.httpMethod || 'GET';
-      const timeout = Math.min(MAX_HTTP_MS, Math.max(1, Number(cfg.timeout) || 10_000));
+      const timeout = Math.min(MAX_HTTP_MS, Math.max(1, Math.trunc(Number(cfg.timeout) || 10_000)));
       const maxRetries = cfg.retries || 0;
 
       let rawBody: string | undefined;

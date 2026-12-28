@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import useSWR from 'swr';
@@ -13,6 +13,18 @@ import { JsonViewer } from '@/components/ui/JsonViewer';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { PipelineRun } from '@/types';
 
+function LoadError({ what, error, onRetry }: { what: string; error: Error; onRetry: () => void }) {
+  return (
+    <div role="alert" className="px-4 py-12 text-center text-sm">
+      <p>Couldn’t load {what}</p>
+      <p className="mt-1 text-muted">{error.message}</p>
+      <Button onClick={onRetry} className="mt-4">
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export default function PipelineLogsPage() {
   const params = useParams();
   const id = params.id as string;
@@ -20,18 +32,32 @@ export default function PipelineLogsPage() {
   const [page, setPage] = useState(1);
 
   const { data: pipeline } = useSWR(`pipeline-${id}`, () => api.pipelines.get(id));
-  const { data: runsData, mutate: mutateRuns } = useSWR(
+  const { data: runsData, error: runsError, mutate: mutateRuns } = useSWR(
     `runs-${id}-${page}`,
     () => api.pipelines.runs(id, page),
     { refreshInterval: 5000 }
   );
 
-  const { data: selectedRun } = useSWR(
+  const { data: selectedRun, error: runError, mutate: mutateRun } = useSWR(
     selectedRunId ? `run-${selectedRunId}` : null,
-    () => selectedRunId ? api.pipelines.run(id, selectedRunId) : null
+    () => selectedRunId ? api.pipelines.run(id, selectedRunId) : null,
+    { refreshInterval: (run) => (run?.status === 'RUNNING' ? 2000 : 0) }
   );
 
-  const { data: stats } = useSWR(`stats-${id}`, () => api.pipelines.stats(id));
+  const { data: stats, mutate: mutateStats } = useSWR(`stats-${id}`, () => api.pipelines.stats(id));
+
+  // SWR keeps the same object while nothing has changed, so this runs only when a run did.
+  const lastRuns = useRef(runsData);
+  useEffect(() => {
+    if (lastRuns.current && lastRuns.current !== runsData) void mutateStats();
+    lastRuns.current = runsData;
+  }, [runsData, mutateStats]);
+
+  const refresh = () => {
+    void mutateRuns();
+    void mutateStats();
+    if (selectedRunId) void mutateRun();
+  };
 
   return (
     <div className="flex flex-col md:h-[calc(100dvh-3rem)] md:overflow-hidden">
@@ -55,7 +81,7 @@ export default function PipelineLogsPage() {
             <div><span className="data text-fg">{formatDuration(stats.avgDurationMs)}</span> average</div>
           </dl>
         )}
-        <Button variant="ghost" size="icon" aria-label="Refresh runs" onClick={() => mutateRuns()}>
+        <Button variant="ghost" size="icon" aria-label="Refresh runs" onClick={refresh}>
           <RefreshCw className="h-3.5 w-3.5" />
         </Button>
       </div>
@@ -64,7 +90,8 @@ export default function PipelineLogsPage() {
         {/* Run list */}
         <div className="flex max-h-72 flex-shrink-0 flex-col border-b border-line bg-surface md:max-h-none md:w-80 md:border-b-0 md:border-r">
           <div className="flex-1 overflow-y-auto p-1.5">
-            {!runsData && (
+            {!runsData && runsError && <LoadError what="the runs" error={runsError} onRetry={() => mutateRuns()} />}
+            {!runsData && !runsError && (
               <div role="status" aria-label="Loading runs">
                 {[0, 1, 2, 3, 4, 5].map((i) => (
                   <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
@@ -125,7 +152,11 @@ export default function PipelineLogsPage() {
             </p>
           )}
 
-          {selectedRunId && !selectedRun && (
+          {selectedRunId && !selectedRun && runError && (
+            <LoadError what="this run" error={runError} onRetry={() => mutateRun()} />
+          )}
+
+          {selectedRunId && !selectedRun && !runError && (
             <div className="flex h-full min-h-40 items-center justify-center">
               <Loader2 className="h-5 w-5 animate-spin text-faint" />
             </div>

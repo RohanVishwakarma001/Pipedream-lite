@@ -5,28 +5,35 @@ import { dependencyNames } from '../src/services/codeGuide/facts';
 import { selectFiles } from '../src/services/codeGuide/select';
 import { startTestDatabase } from './support';
 
-// Guides are built as soon as they are queued.
+// Guides are built as soon as they are queued, unless a test holds them back.
+const queue = vi.hoisted(() => ({ hold: false, loseAnswer: false, states: {} as Record<string, string> }));
 vi.mock('bullmq', () => ({
   Queue: class {
     on() {}
     async add(_name: string, job: any) {
-      const { buildGuide } = await import('../src/services/codeGuide');
-      void buildGuide(job.id, job.ref);
+      if (queue.hold) return;
+      const { runGuideJob } = await import('../src/workers/guideWorker');
+      const running = runGuideJob({ data: job });
+      if (queue.loseAnswer) {
+        await running;
+        throw new Error('Command timed out');
+      }
+    }
+    async getJobState(id: string) {
+      return queue.states[id] ?? 'unknown';
     }
   },
   Worker: class {},
 }));
 // Counting fails, as it does when Redis is down, so these tests also cover the in-process fallback.
-vi.mock('../src/lib/redis', () => ({
-  redis: {},
-  failFastRedis: {
-    status: 'ready',
-    multi() {
-      throw new Error('down');
-    },
-    del: async () => 0,
-  },
-}));
+vi.mock('../src/lib/redis', async () => {
+  const { default: FakeRedis } = await import('./fakeRedis');
+  const failFastRedis = new FakeRedis();
+  failFastRedis.multi = () => {
+    throw new Error('down');
+  };
+  return { redis: {}, failFastRedis };
+});
 
 const ORIGIN = 'http://localhost:3000';
 const SHA = 'a'.repeat(40);
@@ -310,6 +317,37 @@ describe('guides', () => {
     expect((await call(`/api/guides/${id}`, cookie)).status).toBe(404);
     expect((await prisma.codeGuide.findUniqueOrThrow({ where: { id } })).facts).toBeNull();
     expect((await call('/api/guides', cookie, { body: { url: 'acme/shop' } })).status).toBe(429);
+  });
+
+  it('keeps a guide pending while its job waits, however long that takes', async () => {
+    const cookie = await newUser();
+    queue.hold = true;
+    const { id } = await (await call('/api/guides', cookie, { body: { url: 'acme/shop' } })).json();
+    queue.hold = false;
+    await prisma.$executeRaw`UPDATE "CodeGuide" SET "updatedAt" = now() - interval '1 day' WHERE id = ${id}`;
+    queue.states[id] = 'waiting';
+    expect((await (await call(`/api/guides/${id}`, cookie)).json()).status).toBe('READING');
+    expect((await call('/api/guides', cookie, { body: { url: 'acme/shop' } })).status).toBe(409);
+    queue.states[id] = 'failed';
+    expect((await (await call(`/api/guides/${id}`, cookie)).json()).status).toBe('FAILED');
+  });
+
+  it('keeps a guide that was queued although Redis never answered', async () => {
+    const cookie = await newUser();
+    queue.loseAnswer = true;
+    const res = await call('/api/guides', cookie, { body: { url: 'acme/shop' } });
+    queue.loseAnswer = false;
+    expect(res.status).toBe(201);
+    expect((await (await call(`/api/guides/${(await res.json()).id}`, cookie)).json()).status).toBe('READY');
+  });
+
+  it('makes no guide when it can’t take the lock', async () => {
+    const cookie = await newUser();
+    const { failFastRedis } = await import('../src/lib/redis');
+    const set = vi.spyOn(failFastRedis, 'set').mockRejectedValueOnce(new Error('down'));
+    expect((await call('/api/guides', cookie, { body: { url: 'acme/shop' } })).status).toBe(503);
+    set.mockRestore();
+    expect(await (await call('/api/guides', cookie)).json()).toEqual([]);
   });
 
   it('reports a guide cut off by a restart as failed, and lets the user go on', async () => {
