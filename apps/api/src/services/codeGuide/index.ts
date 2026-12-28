@@ -1,4 +1,5 @@
 import { ANTHROPIC_API_KEY } from '../../lib/env';
+import { log } from '../../lib/log';
 import { prisma } from '../../lib/prisma';
 import { explain } from './explain';
 import { collectFacts } from './facts';
@@ -35,10 +36,10 @@ export async function buildGuide(id: string, ref: RepoRef): Promise<void> {
       await save({ status: 'READY', note: err.message });
     }
   } catch (err) {
-    if (!(err instanceof GuideError)) console.error('[Guide] Failed:', err);
+    if (!(err instanceof GuideError)) log.error({ err, guideId: id }, 'guide failed');
     await save({
       status: 'FAILED',
       note: err instanceof GuideError ? err.message : 'Something went wrong while reading that repository.',
-    }).catch((e) => console.error('[Guide] Could not save the failure:', e));
+    }).catch((e) => log.error({ err: e, guideId: id }, 'could not save guide failure'));
   }
 }

@@ -1,8 +1,13 @@
+import { log } from '../lib/log';
 import { prisma } from '../lib/prisma';
 import { emitNodeStatus, emitRunStatus } from '../lib/socket';
 import { topologicalSort } from './cycleDetection';
 import { executeInSandbox, interpolateTemplate } from './sandboxExecutor';
 import type { PipelineNode, PipelineEdge, ExecutionContext, TriggerPayload } from '../types';
+
+/** Longest an HTTP step may take, whatever its settings say, so it can't hold a worker slot for ever. */
+const MAX_HTTP_MS = 5 * 60_000;
+const SLACK_MS = 10_000;
 
 async function runNode(
   node: PipelineNode,
@@ -19,7 +24,7 @@ async function runNode(
     case 'http_request': {
       const url = interpolateString(cfg.url || '', input);
       const method = cfg.httpMethod || 'GET';
-      const timeout = cfg.timeout || 10000;
+      const timeout = Math.min(MAX_HTTP_MS, Math.max(1, Number(cfg.timeout) || 10_000));
       const maxRetries = cfg.retries || 0;
 
       let rawBody: string | undefined;
@@ -38,16 +43,13 @@ async function runNode(
       let attempt = 0;
       while (attempt <= maxRetries) {
         try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeout);
-
           const res = await fetch(url, {
             method,
             headers,
             body: ['GET', 'HEAD'].includes(method) ? undefined : rawBody,
-            signal: controller.signal,
+            // Covers reading the body too, not just the headers.
+            signal: AbortSignal.timeout(timeout),
           });
-          clearTimeout(timer);
 
           let responseBody: unknown;
           const ct = res.headers.get('content-type') || '';
@@ -109,23 +111,28 @@ async function runNode(
         ? interpolateString(cfg.slackMessage, input)
         : JSON.stringify(input, null, 2);
 
-      const res = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
-      return { output: { ok: res.ok, status: res.status } };
+      try {
+        const res = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+          signal: AbortSignal.timeout(SLACK_MS),
+        });
+        return { output: { ok: res.ok, status: res.status } };
+      } catch (err) {
+        return { output: null, error: `Slack didn’t answer: ${err instanceof Error ? err.message : String(err)}` };
+      }
     }
 
     case 'log': {
-      const level = cfg.level || 'info';
+      const level = cfg.level === 'warn' || cfg.level === 'error' ? cfg.level : 'info';
       const msg = cfg.message ? interpolateString(cfg.message, input) : JSON.stringify(input);
-      console[level](`[Pipeline Log] ${msg}`);
+      log[level]({ source: 'pipeline', nodeId: node.id }, '%s', msg);
       return { output: { logged: true, message: msg, level, input } };
     }
 
     case 'email': {
-      console.log('[Email node] Would send email to', cfg.to);
+      log.info({ nodeId: node.id }, 'email step skipped: email is not configured');
       return { output: { sent: false, reason: 'Email not configured in this env' } };
     }
 

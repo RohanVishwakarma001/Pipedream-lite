@@ -79,7 +79,7 @@ docs/         BLUEPRINT.md
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 24 and [pnpm](https://pnpm.io/) 12
+- [Node.js](https://nodejs.org/) 24.7 or later (24.x) and [pnpm](https://pnpm.io/) 12
 - [Docker](https://www.docker.com/) with Compose
 
 ### Run it
@@ -117,7 +117,14 @@ CLIENT_URL="http://localhost:3000"          # the exact address people open; log
 NODE_ENV="development"
 BETTER_AUTH_SECRET="at least 32 random characters"
 SIGNUPS_ENABLED="true"
+REQUESTS_PER_MINUTE="300"                    # for each account
+WEBHOOKS_PER_MINUTE="300"                    # for each webhook URL
+LOG_LEVEL="info"
 ```
+
+The server logs JSON, including each route's p50 and p95 latency once a minute. You can run several copies behind a load balancer if they share one Postgres and one Redis.
+
+After pulling changes to `apps/api/prisma/schema.prisma`, run `pnpm --filter @app/api prisma:push`.
 
 Pipelines made before accounts existed have no owner, so nobody sees them. After signing up, claim them:
 
@@ -171,6 +178,8 @@ Set `ANTHROPIC_API_KEY` on the server for the written explanation, which sends u
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `ALL`  | `/webhook/:webhookKey` | Trigger a deployed pipeline |
+
+Send an `Idempotency-Key` header to make retries safe: for 24 hours, the same key returns the first run instead of starting another. `429` and `503` answers include `Retry-After`.
 
 ---
 

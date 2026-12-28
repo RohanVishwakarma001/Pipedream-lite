@@ -1,12 +1,18 @@
-import { Server as SocketIOServer } from 'socket.io';
+import { Server as SocketIOServer, type ServerOptions } from 'socket.io';
 import { Server as HttpServer } from 'http';
+import { log } from './log';
 import { prisma } from './prisma';
 import { readTicket } from './ticket';
 
 let io: SocketIOServer;
 
-export function initSocket(httpServer: HttpServer, clientUrl: string): SocketIOServer {
+export function initSocket(
+  httpServer: HttpServer,
+  clientUrl: string,
+  adapter?: ServerOptions['adapter']
+): SocketIOServer {
   io = new SocketIOServer(httpServer, {
+    ...(adapter ? { adapter } : {}),
     cors: {
       origin: clientUrl,
       methods: ['GET', 'POST'],
@@ -27,11 +33,11 @@ export function initSocket(httpServer: HttpServer, clientUrl: string): SocketIOS
       try {
         if (await find()) await socket.join(room);
       } catch (err) {
-        console.error(`[Socket] Could not join ${room}:`, err);
+        log.error({ err, room }, 'could not join room');
       }
     };
 
-    console.log(`[Socket] Client connected: ${socket.id}`);
+    log.debug({ socketId: socket.id }, 'socket connected');
 
     socket.on('subscribe:run', (runId: unknown) => {
       if (typeof runId !== 'string') return;
@@ -48,7 +54,7 @@ export function initSocket(httpServer: HttpServer, clientUrl: string): SocketIOS
     });
 
     socket.on('disconnect', () => {
-      console.log(`[Socket] Client disconnected: ${socket.id}`);
+      log.debug({ socketId: socket.id }, 'socket disconnected');
     });
   });
 

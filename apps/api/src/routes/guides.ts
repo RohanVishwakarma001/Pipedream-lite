@@ -3,12 +3,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { GUIDES_PER_DAY } from '../lib/env';
 import { prisma } from '../lib/prisma';
-import { requireUser } from '../lib/session';
-import { buildGuide, STALE_MS } from '../services/codeGuide';
+import { forget, hit } from '../lib/kv';
+import { log } from '../lib/log';
+import { queueGuide, QueueDownError } from '../lib/queue';
+import { limitUser, requireUser } from '../lib/session';
+import { STALE_MS } from '../services/codeGuide';
 import { parseRepoUrl } from '../services/codeGuide/github';
 
 const router = Router();
-router.use(requireUser);
+router.use(requireUser, limitUser);
 
 const LIST_FIELDS = {
   id: true, owner: true, repo: true, status: true, note: true, createdAt: true, updatedAt: true,
@@ -35,9 +38,6 @@ router.get('/', async (_req, res) => {
   }
 });
 
-/** Users whose request is between its checks and its insert, so parallel requests can't skip the limit. */
-const starting = new Set<string>();
-
 router.post('/', async (req, res) => {
   const body = z.object({ url: z.string().max(300) }).safeParse(req.body);
   const ref = body.success ? parseRepoUrl(body.data.url) : null;
@@ -47,8 +47,9 @@ router.post('/', async (req, res) => {
 
   const userId: string = res.locals.userId;
   const busy = { error: 'One of your guides is still being made. Wait for it to finish.' };
-  if (starting.has(userId)) return res.status(409).json(busy);
-  starting.add(userId);
+  // Held between the checks and the insert, so parallel requests can't skip the limit.
+  const lock = `guide-start:${userId}`;
+  if ((await hit(lock, 30_000)).count > 1) return res.status(409).json(busy);
   try {
     const today = await prisma.codeGuide.findMany({
       where: { userId, createdAt: { gt: new Date(Date.now() - 24 * 60 * 60_000) } },
@@ -63,13 +64,24 @@ router.post('/', async (req, res) => {
     }
 
     const guide = await prisma.codeGuide.create({ data: { userId, ...ref }, select: LIST_FIELDS });
-    void buildGuide(guide.id, ref);
+    try {
+      await queueGuide({ id: guide.id, ref });
+    } catch (err) {
+      await prisma.codeGuide.update({
+        where: { id: guide.id },
+        data: { status: 'FAILED', note: 'The server couldn’t start this guide. Make it again in a moment.' },
+      });
+      throw err;
+    }
     res.status(201).json(guide);
   } catch (err) {
-    console.error('[Guide] Could not start:', err);
+    log.error({ err }, 'could not start guide');
+    if (err instanceof QueueDownError) {
+      return res.status(503).json({ error: 'Guides are unavailable right now. Try again in a moment.' });
+    }
     res.status(500).json({ error: 'Could not start the guide' });
   } finally {
-    starting.delete(userId);
+    await forget(lock);
   }
 });
 

@@ -5,8 +5,28 @@ import { dependencyNames } from '../src/services/codeGuide/facts';
 import { selectFiles } from '../src/services/codeGuide/select';
 import { startTestDatabase } from './support';
 
-vi.mock('bullmq', () => ({ Queue: class {}, Worker: class {} }));
-vi.mock('../src/lib/redis', () => ({ redis: {} }));
+// Guides are built as soon as they are queued.
+vi.mock('bullmq', () => ({
+  Queue: class {
+    on() {}
+    async add(_name: string, job: any) {
+      const { buildGuide } = await import('../src/services/codeGuide');
+      void buildGuide(job.id, job.ref);
+    }
+  },
+  Worker: class {},
+}));
+// Counting fails, as it does when Redis is down, so these tests also cover the in-process fallback.
+vi.mock('../src/lib/redis', () => ({
+  redis: {},
+  failFastRedis: {
+    status: 'ready',
+    multi() {
+      throw new Error('down');
+    },
+    del: async () => 0,
+  },
+}));
 
 const ORIGIN = 'http://localhost:3000';
 const SHA = 'a'.repeat(40);

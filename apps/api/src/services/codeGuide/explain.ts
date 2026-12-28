@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod/v4';
 import { ANTHROPIC_API_KEY } from '../../lib/env';
+import { log } from '../../lib/log';
 import type { Facts } from './facts';
 import { GuideError, type Snapshot } from './github';
 import { isIgnored } from './select';
@@ -95,7 +96,7 @@ export async function explain(snap: Snapshot, facts: Facts, contents: Map<string
       .finalMessage();
 
     if (message.stop_reason !== 'end_turn' || !message.parsed_output) {
-      console.error('[Guide] No usable explanation:', message.stop_reason);
+      log.error({ stopReason: message.stop_reason }, 'no usable explanation');
       throw new GuideError(
         message.stop_reason === 'refusal'
           ? 'The AI model declined to explain this repository.'
@@ -105,7 +106,7 @@ export async function explain(snap: Snapshot, facts: Facts, contents: Map<string
     return checkAgainstRepo(message.parsed_output, new Set(snap.files.map((f) => f.path)));
   } catch (err) {
     if (err instanceof GuideError) throw err;
-    console.error('[Guide] Explanation failed:', err instanceof Error ? err.message : err);
+    log.error({ reason: err instanceof Error ? err.message : String(err) }, 'explanation failed');
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
       throw new GuideError('The server’s AI key isn’t working, so there is no written explanation.');
     }

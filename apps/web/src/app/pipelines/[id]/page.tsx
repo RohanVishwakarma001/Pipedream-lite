@@ -584,6 +584,14 @@ function PipelineEditor({ id }: { id: string }) {
                     No runs yet. Send a test payload to start one.
                   </p>
                 )}
+                {runsData?.runs?.length > 0 && (
+                  <Link
+                    href={`/pipelines/${id}/logs`}
+                    className="flex h-9 items-center rounded-md px-2.5 text-xs text-muted transition-colors duration-150 ease-swift hover:bg-white/[0.04] hover:text-fg"
+                  >
+                    See all <span className="data mx-1">{runsData.total}</span> {runsData.total === 1 ? 'run' : 'runs'}
+                  </Link>
+                )}
               </div>
 
               {/* Steps: the live run first, then whichever run was picked */}

@@ -26,5 +26,9 @@ export const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || undefined;
 /** Optional. Raises GitHub's limit from 60 requests an hour to 5,000. */
 export const GITHUB_TOKEN = process.env.GITHUB_TOKEN || undefined;
 
+/** How many requests a minute each account, and each webhook URL, may make. */
+export const REQUESTS_PER_MINUTE = Math.max(1, Number(process.env.REQUESTS_PER_MINUTE) || 300);
+export const WEBHOOKS_PER_MINUTE = Math.max(1, Number(process.env.WEBHOOKS_PER_MINUTE) || 300);
+
 /** Each guide costs money when AI is on, so every account gets a daily allowance. */
 export const GUIDES_PER_DAY = Math.max(1, Number(process.env.GUIDES_PER_DAY) || 10);

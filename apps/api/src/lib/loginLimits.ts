@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
+import { digest, forget, hit } from './kv';
 
 export const CLIENT_IP_HEADER = 'x-client-ip';
 
@@ -16,26 +17,12 @@ export function setClientIp(req: Request, _res: Response, next: NextFunction) {
 
 const MAX_FAILURES = 10;
 const WINDOW_MS = 5 * 60_000;
-const MAX_TRACKED = 10_000;
-const attempts = new Map<string, { count: number; resetAt: number }>();
 
-const keyFor = (email: string) => email.trim().toLowerCase();
+const keyFor = (email: string) => `login:${digest(email.trim().toLowerCase())}`;
 
 /** Counts a login attempt. False means this account has had too many failures lately. */
-export function allowLogin(email: string, now = Date.now()): boolean {
-  const key = keyFor(email);
-  const seen = attempts.get(key);
-  if (!seen || now >= seen.resetAt) {
-    attempts.delete(key);
-    // Maps keep insertion order, so this drops the oldest.
-    if (attempts.size >= MAX_TRACKED) attempts.delete(attempts.keys().next().value!);
-    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    return true;
-  }
-  seen.count += 1;
-  return seen.count <= MAX_FAILURES;
+export async function allowLogin(email: string): Promise<boolean> {
+  return (await hit(keyFor(email), WINDOW_MS)).count <= MAX_FAILURES;
 }
 
-export function loginSucceeded(email: string) {
-  attempts.delete(keyFor(email));
-}
+export const loginSucceeded = (email: string) => forget(keyFor(email));

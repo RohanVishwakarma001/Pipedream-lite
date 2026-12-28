@@ -48,6 +48,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @app/engine exec vitest run test/crash.test.ts
+      - run: pnpm --filter @app/api exec vitest run test/kv.test.ts
+        env:
+          TEST_REDIS_URL: redis://localhost:6379
 
   migrations:
     runs-on: ubuntu-latest

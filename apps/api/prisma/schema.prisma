@@ -119,6 +119,9 @@ model PipelineRun {
   pipeline    Pipeline        @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
   version     PipelineVersion @relation(fields: [versionId], references: [id])
   executions  NodeExecution[]
+
+  @@index([pipelineId, startedAt])
+  @@index([pipelineId, status])
 }
 
 model NodeExecution {
@@ -135,6 +138,8 @@ model NodeExecution {
   durationMs Int?
 
   run        PipelineRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, startedAt])
 }
 
 /// A newcomer's guide to one GitHub repository at one commit.
