@@ -44,17 +44,26 @@ export function createBullQueue(url: string, log: Logger): BullQueue {
   };
 }
 
-export function startBullWorker(engine: Engine, url: string, options: { concurrency: number; log: Logger }) {
-  const { concurrency, log } = options;
+export interface BullWorkerOptions {
+  concurrency: number;
+  log: Logger;
+  /** How long before a dead worker's messages are released. */
+  stalledMs?: number;
+}
+
+export function startBullWorker(engine: Engine, url: string, options: BullWorkerOptions) {
+  const { concurrency, log, stalledMs = 30_000 } = options;
+  // Until BullMQ notices a dead worker, that worker's messages block the sweeper from sending them again.
+  const recovery = { lockDuration: stalledMs, stalledInterval: stalledMs };
   const handle = async ({ data }: Job<EngineJob>) => {
     if ('runId' in data) await engine.advance(data.runId);
     else await engine.processStep(data.stepId);
   };
   const worker = isPostgres(url)
     ? new (withBackend(createPostgresBackend).Worker)<EngineJob>(QUEUE_NAME, handle, {
-        connection: { connectionString: url, max: 5 }, concurrency,
+        connection: { connectionString: url, max: 5 }, concurrency, ...recovery,
       })
-    : new Worker<EngineJob>(QUEUE_NAME, handle, { connection: { url, maxRetriesPerRequest: null }, concurrency });
+    : new Worker<EngineJob>(QUEUE_NAME, handle, { connection: { url, maxRetriesPerRequest: null }, concurrency, ...recovery });
   worker.on('error', (err) => log.error({ err }, 'worker error'));
   worker.on('failed', (job, err) => log.error({ err, jobId: job?.id }, 'job failed; the sweeper will recover it'));
   return {

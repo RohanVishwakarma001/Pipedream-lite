@@ -20,7 +20,8 @@ export async function startTestDb(options: { max?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'app-pg-'));
   const server = new EmbeddedPostgres({
     databaseDir: join(dir, 'data'),
-    user: 'postgres', password: 'postgres', port, persistent: false,
+    user: 'postgres', password: 'postgres', port,
+    persistent: true, // stop() below deletes the files, because Windows can hold them for a moment after exit
     initdbFlags: ['--encoding=UTF8', '--locale=C'],
     onLog: () => {}, onError: () => {},
   });
@@ -35,7 +36,7 @@ export async function startTestDb(options: { max?: number } = {}) {
     stop: async () => {
       await close();
       await server.stop();
-      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }

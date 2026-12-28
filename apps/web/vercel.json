@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "npx -y pnpm@12.4.1 install --frozen-lockfile --filter @app/web...",
+  "buildCommand": "next build"
+}
