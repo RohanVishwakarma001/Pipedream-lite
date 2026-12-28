@@ -23,18 +23,14 @@ const queue = createBullQueue(env.QUEUE_URL, log);
 const engine = createEngine({ db, queue, registry, secrets, fetch: createSafeFetch(), log });
 const worker = startBullWorker(engine, env.QUEUE_URL, { concurrency: CONCURRENCY, log });
 
-// A plain timer rather than a queued job: the sweeper must survive the queue being emptied.
-const sweep = () => engine.sweep().catch((err: unknown) => log.error({ err }, 'sweep failed'));
-const sweeper = setInterval(sweep, SWEEP_EVERY_MS);
-void sweep();
+const sweeper = engine.startSweeper(SWEEP_EVERY_MS);
 log.info({ concurrency: CONCURRENCY }, 'worker started');
 
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
   stopping = true;
-  clearInterval(sweeper);
-  await worker.close(); // waits for steps in progress
+  await Promise.allSettled([sweeper.stop(), worker.close()]); // waits for work in progress
   await Promise.allSettled([queue.close(), closeDb()]);
   process.exit(0);
 };

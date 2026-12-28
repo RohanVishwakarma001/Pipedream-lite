@@ -1,7 +1,7 @@
 import { AmbiguousError } from '@app/core';
 import { schema } from '@app/db';
 import { retrySafetyOf, type RetrySafety } from '@app/integrations';
-import { and, asc, eq, exists, inArray, lt, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, lt, notExists, sql, type SQL } from 'drizzle-orm';
 import type { EngineDeps } from './deps';
 import { ago, now } from './sql';
 import { settle, type Step } from './step';
@@ -22,20 +22,25 @@ export async function sweep(deps: EngineDeps): Promise<SweepResult> {
   const runIsRunning = db.select({ one: sql`1` }).from(runs)
     .where(and(eq(runs.id, stepLogs.runId), eq(runs.status, 'running')));
 
+  // Work that is re-sent also has its timestamp moved to now. Without that, a backlog would be sent again
+  // by every worker on every sweep, and the extra load would keep the backlog from ever clearing.
+  const resendRuns = (due: SQL | undefined) => db.update(runs).set({ updatedAt: now })
+    .where(inArray(runs.id, db.select({ id: runs.id }).from(runs).where(due)
+      .orderBy(asc(runs.updatedAt)).limit(BATCH).for('update', { skipLocked: true })))
+    .returning({ id: runs.id });
+
   const [notStarted, stalled, overdue, abandoned] = await Promise.all([
-    db.select({ id: runs.id }).from(runs)
-      .where(and(eq(runs.status, 'queued'), lt(runs.updatedAt, ago(timings.overdueMs))))
-      .orderBy(asc(runs.updatedAt)).limit(BATCH),
-    db.select({ id: runs.id }).from(runs)
-      .where(and(eq(runs.status, 'running'), lt(runs.updatedAt, ago(timings.stuckRunMs)), notExists(openSteps)))
-      .orderBy(asc(runs.updatedAt)).limit(BATCH),
-    db.select({ id: stepLogs.id, attempt: stepLogs.attempt }).from(stepLogs)
-      .where(and(
-        inArray(stepLogs.status, ['queued', 'waiting']),
-        lt(stepLogs.nextAttemptAt, ago(timings.overdueMs)),
-        exists(runIsRunning),
-      ))
-      .orderBy(asc(stepLogs.nextAttemptAt)).limit(BATCH),
+    resendRuns(and(eq(runs.status, 'queued'), lt(runs.updatedAt, ago(timings.overdueMs)))),
+    resendRuns(and(eq(runs.status, 'running'), lt(runs.updatedAt, ago(timings.stuckRunMs)), notExists(openSteps))),
+    db.update(stepLogs).set({ nextAttemptAt: now })
+      .where(inArray(stepLogs.id, db.select({ id: stepLogs.id }).from(stepLogs)
+        .where(and(
+          inArray(stepLogs.status, ['queued', 'waiting']),
+          lt(stepLogs.nextAttemptAt, ago(timings.overdueMs)),
+          exists(runIsRunning),
+        ))
+        .orderBy(asc(stepLogs.nextAttemptAt)).limit(BATCH).for('update', { skipLocked: true })))
+      .returning({ id: stepLogs.id, attempt: stepLogs.attempt }),
     db.select().from(stepLogs)
       .where(and(eq(stepLogs.status, 'running'), lt(stepLogs.leaseUntil, now)))
       .orderBy(asc(stepLogs.leaseUntil)).limit(BATCH),
@@ -67,4 +72,26 @@ function safetyOfAbandoned({ registry }: EngineDeps, step: Step): RetrySafety {
   if (step.input === null) return 'safe'; // the action had not started
   const action = registry.getAction(step.nodeType);
   return action ? retrySafetyOf(action, step.input) : 'unsafe';
+}
+
+/**
+ * Sweeps now and then again `everyMs` after each sweep ends, so a slow sweep never overlaps the next.
+ * A plain timer rather than a queued job: it must survive the queue being emptied.
+ */
+export function startSweeper(deps: EngineDeps, everyMs: number) {
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  const loop = async (): Promise<void> => {
+    await sweep(deps).catch((err: unknown) => deps.log.error({ err }, 'sweep failed'));
+    if (!stopped) timer = setTimeout(() => { current = loop(); }, everyMs);
+  };
+  let current = loop();
+  return {
+    /** Waits for a sweep in progress. */
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await current;
+    },
+  };
 }

@@ -292,6 +292,23 @@ describe('recovery', () => {
     expect(handler).toHaveBeenCalledTimes(2);
   });
 
+  it('does not send a backlog again while it is still waiting to be processed', async () => {
+    const e = newEngine({ overdueMs: 60_000, stuckRunMs: 60_000 });
+    const waiting = await start(buildGraph('trigger>a'));
+    const started = await start(buildGraph('trigger>a'));
+    await e.advance(started.runId);
+    await pg.db.update(runs).set({ updatedAt: sql`now() - interval '1 hour'` }).where(eq(runs.id, waiting.runId));
+    await pg.db.update(stepLogs).set({ nextAttemptAt: sql`now() - interval '1 hour'` })
+      .where(and(eq(stepLogs.runId, started.runId), eq(stepLogs.nodeId, 'a')));
+    queue.take();
+    const sweeps = await Promise.all([e.sweep(), e.sweep(), e.sweep()]); // several workers at once
+    sweeps.push(await e.sweep());
+    expect(sweeps.reduce((n, s) => n + s.runs, 0)).toBe(1);
+    expect(sweeps.reduce((n, s) => n + s.steps, 0)).toBe(1);
+    await drain(e);
+    for (const { runId } of [waiting, started]) expect((await look(runId)).run.status).toBe('succeeded');
+  });
+
   it('survives the queue being down while work is scheduled', async () => {
     const e = newEngine(impatient);
     const { runId } = await start(buildGraph('trigger>a'));

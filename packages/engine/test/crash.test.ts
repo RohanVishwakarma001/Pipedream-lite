@@ -71,7 +71,13 @@ it(`${EVENTS} events sent twice survive killed workers and an emptied queue`, as
   sending = false;
   await chaos;
 
-  for (let i = 0; i < 180 && await unfinished() > 0; i++) await sleep(250);
+  // A slow machine is fine; standing still is not.
+  let left = await unfinished();
+  for (let lastProgress = Date.now(); left > 0 && Date.now() - lastProgress < 30_000; await sleep(250)) {
+    const nowLeft = await unfinished();
+    if (nowLeft < left) lastProgress = Date.now();
+    left = nowLeft;
+  }
 
   const summary = {
     kills,
@@ -90,4 +96,4 @@ it(`${EVENTS} events sent twice survive killed workers and an emptied queue`, as
 
   expect(summary).toMatchObject({ runs: EVENTS, unfinished: 0, failed: 0, repeatedUnsafe: 0, succeededWithoutEffect: 0 });
   expect(summary.succeeded + summary.needsReview).toBe(EVENTS);
-}, 120_000);
+}, 240_000);

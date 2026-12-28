@@ -1,7 +1,7 @@
 import { advance } from './advance';
 import { resolveDeps, type EngineOptions } from './deps';
 import { processStep } from './step';
-import { sweep } from './sweep';
+import { startSweeper, sweep } from './sweep';
 
 export function createEngine(options: EngineOptions) {
   const deps = resolveDeps(options);
@@ -9,6 +9,7 @@ export function createEngine(options: EngineOptions) {
     advance: (runId: string) => advance(deps, runId),
     processStep: (stepId: string) => processStep(deps, stepId),
     sweep: () => sweep(deps),
+    startSweeper: (everyMs: number) => startSweeper(deps, everyMs),
   };
 }
 

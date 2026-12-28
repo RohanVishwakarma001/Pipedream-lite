@@ -31,6 +31,6 @@ const engine = createEngine({
   timings: { leaseMs: 3_000, maxActionMs: 2_000, overdueMs: 1_500, stuckRunMs: 1_500 },
   retryDelay: () => 50,
 });
-startBullWorker(engine, queueUrl, { concurrency: 10, log: silent });
-setInterval(() => void engine.sweep().catch(() => {}), 500);
+startBullWorker(engine, queueUrl, { concurrency: 10, log: silent, stalledMs: 2_000 });
+engine.startSweeper(500);
 process.send?.('ready');

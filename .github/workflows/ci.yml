@@ -56,14 +56,14 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway database, reachable only by this job
           POSTGRES_DB: automation
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s
           --health-timeout 5s --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/automation
+      DATABASE_URL: postgresql://postgres@localhost:5432/automation
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
