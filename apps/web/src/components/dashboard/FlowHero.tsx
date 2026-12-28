@@ -21,7 +21,7 @@ interface Flow {
 const H = 60;
 
 const razorpay = { mono: 'Rz', tint: '#5AA9FF', title: 'Razorpay Webhook', sub: 'payment.captured', ring: 1 } as const;
-const filter = { mono: 'If', tint: '#6EE7B7', title: 'Condition Filter', sub: 'amount >= 999', ring: 2 } as const;
+const filter = { mono: 'If', tint: '#6EE7B7', title: 'Condition Filter', sub: 'amount >= ₹999', ring: 2 } as const;
 const whatsapp = {
   mono: 'Wa', tint: '#25D366', title: 'WhatsApp API', sub: 'order_confirmed_hi', ring: 3,
   result: ['200 OK', '118ms'] as [string, string],
@@ -113,11 +113,11 @@ function Diagram({ flow, className }: { flow: Flow; className?: string }) {
 }
 
 /** The product in one picture. Animation is pure CSS, so this stays a cheap, static component. */
-export function FlowHero() {
+export function FlowHero({ narrow = false }: { narrow?: boolean }) {
   return (
     <figure className="min-w-0">
-      <Diagram flow={WIDE} className="hidden sm:block" />
-      <Diagram flow={NARROW} className="mx-auto max-w-[400px] sm:hidden" />
+      {!narrow && <Diagram flow={WIDE} className="hidden sm:block" />}
+      <Diagram flow={NARROW} className={cn('mx-auto max-w-[400px]', !narrow && 'sm:hidden')} />
       <figcaption className="mt-3 text-xs text-faint">
         Example: one ₹1,499.00 payment, a Hindi order message and an air waybill.
       </figcaption>

@@ -6,10 +6,27 @@ import { hasCycle } from '../services/cycleDetection';
 import { exportToNodeScript } from '../services/exportService';
 import { PIPELINE_QUEUE } from '../workers/pipelineWorker';
 import type { PipelineNode, PipelineEdge, TriggerPayload } from '../types';
+import { requireUser } from '../lib/session';
 import { z } from 'zod';
 
 const router = Router();
 const pipelineQueue = new Queue(PIPELINE_QUEUE, { connection: redis });
+
+// Every route below needs a signed-in user, and every :id must be that user's own pipeline.
+// Someone else's pipeline is a 404, so the API never confirms that it exists.
+router.use(requireUser);
+router.param('id', async (_req, res, next, id) => {
+  try {
+    const owned = await prisma.pipeline.findFirst({
+      where: { id, userId: res.locals.userId },
+      select: { id: true },
+    });
+    if (!owned) return res.status(404).json({ error: 'Pipeline not found' });
+    next();
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch pipeline' });
+  }
+});
 
 const NodeSchema = z.object({
   id: z.string(),
@@ -30,7 +47,7 @@ const EdgeSchema = z.object({
 
 const PipelineBodySchema = z.object({
   name: z.string().min(1),
-  description: z.string().optional(),
+  description: z.string().nullish(),
   nodes: z.array(NodeSchema),
   edges: z.array(EdgeSchema),
   tags: z.array(z.string()).optional(),
@@ -40,6 +57,7 @@ const PipelineBodySchema = z.object({
 router.get('/', async (req, res) => {
   try {
     const pipelines = await prisma.pipeline.findMany({
+      where: { userId: res.locals.userId },
       include: {
         _count: { select: { runs: true, versions: true } },
       },
@@ -103,6 +121,7 @@ router.post('/', async (req, res) => {
         name,
         description,
         tags: tags || [],
+        userId: res.locals.userId,
         versions: {
           create: {
             version: 1,

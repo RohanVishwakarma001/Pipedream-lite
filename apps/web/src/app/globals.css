@@ -195,6 +195,19 @@
   100% { opacity: 0.35; }
 }
 
+/* Entry for server-rendered pages: runs without waiting for JavaScript. Set --i to stagger. */
+.rise {
+  animation: rise 0.6s var(--ease-swift) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+    filter: blur(4px);
+  }
+}
+
 /* ---------- React Flow ---------- */
 .react-flow .react-flow__handle {
   width: 10px;

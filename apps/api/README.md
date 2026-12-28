@@ -72,6 +72,8 @@ REDIS_URL="redis://localhost:6379"
 PORT=4000
 CLIENT_URL="http://localhost:3000"   # used for CORS + Socket.io origin
 NODE_ENV="development"
+BETTER_AUTH_SECRET=""                # required, 32+ random characters; signs sessions
+SIGNUPS_ENABLED="true"               # "false" stops new accounts
 ```
 
 > `CLIENT_URL` has any trailing slash stripped automatically so it matches a browser's `Origin` header for CORS.

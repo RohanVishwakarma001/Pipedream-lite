@@ -10,7 +10,7 @@
     },
     "typecheck": { "dependsOn": ["generate"] },
     "lint": {},
-    "test": { "env": ["TEST_QUEUE_URL"] },
+    "test": { "dependsOn": ["generate"], "env": ["TEST_QUEUE_URL"] },
     "dev": { "cache": false, "persistent": true, "dependsOn": ["generate"] }
   }
 }

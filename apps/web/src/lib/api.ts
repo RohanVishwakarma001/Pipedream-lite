@@ -1,11 +1,16 @@
-const BASE = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:4000';
+/** Requests go to this site and next.config.js forwards them, so the session cookie is sent. */
+function handleSignedOut(res: Response) {
+  if (res.status !== 401) return;
+  window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+}
 
 async function req<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
   if (!res.ok) {
+    handleSignedOut(res);
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || `HTTP ${res.status}`);
   }
@@ -28,7 +33,7 @@ export const api = {
     test: (id: string, payload: any) =>
       req<any>(`/api/pipelines/${id}/test`, { method: 'POST', body: JSON.stringify({ payload }) }),
     export: async (id: string, name: string) => {
-      const res = await fetch(`${BASE}/api/pipelines/${id}/export`, { method: 'POST' });
+      const res = await fetch(`/api/pipelines/${id}/export`, { method: 'POST' });
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
