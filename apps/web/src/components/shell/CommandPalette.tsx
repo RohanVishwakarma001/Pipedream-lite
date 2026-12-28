@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { LayoutList, LogOut, PanelLeft, Plus, Search, Workflow } from 'lucide-react';
+import { BookOpen, LayoutList, LogOut, PanelLeft, Plus, Search, Workflow } from 'lucide-react';
 import type { Pipeline } from '@/types';
 import { logOut } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -55,6 +55,7 @@ function PaletteBody({
       ...getPageActions().map((a) => ({ ...a, group: 'This pipeline' })),
       { id: 'nav-list', group: 'Go to', label: 'All pipelines', icon: LayoutList, run: () => router.push('/pipelines') },
       { id: 'nav-new', group: 'Go to', label: 'New pipeline', icon: Plus, run: () => router.push('/pipelines/new') },
+      { id: 'nav-guides', group: 'Go to', label: 'Codebase guides', hint: 'github repository', icon: BookOpen, run: () => router.push('/guides') },
       ...(pipelines ?? []).map((p) => ({
         id: `pipeline-${p.id}`,
         group: 'Pipelines',

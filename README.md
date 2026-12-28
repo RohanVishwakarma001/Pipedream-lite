@@ -19,6 +19,7 @@ A self-hosted, visual **webhook & automation pipeline builder**. Drag nodes onto
 - 📡 **Live execution logs** — watch runs stream node-by-node over WebSocket (Socket.io)
 - 🧪 **Test runs** — execute a pipeline against a custom JSON payload without deploying
 - 📊 **Run history & stats** — paginated run history with success rate and average duration
+- 📖 **Codebase guides** — paste a public GitHub link to get a guide to that project: what it does, how it works, its stack, and which files to read first
 - 📦 **Export** — download any pipeline as a standalone Node.js script
 - 🧩 **JavaScript transforms** — reshape data with your own code (trusted users only)
 - 🔁 **Background processing** — runs are queued and processed via BullMQ + Redis
@@ -153,6 +154,17 @@ Everything except `/webhook` and `/health` needs a session cookie. Accounts are 
 | `GET`  | `/api/pipelines/:id/runs` | Paginated run history |
 | `GET`  | `/api/pipelines/:id/runs/:runId` | Get a single run |
 | `GET`  | `/api/pipelines/:id/stats` | Success rate & average duration |
+
+### Codebase guides
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET`  | `/api/guides` | List your guides |
+| `POST` | `/api/guides` | Start a guide from `{ "url": "https://github.com/owner/repo" }` |
+| `GET`  | `/api/guides/:id` | Get a guide and its progress |
+| `DELETE` | `/api/guides/:id` | Delete a guide |
+
+Set `ANTHROPIC_API_KEY` on the server for the written explanation, which sends up to 260 KB of the repository's files to Claude. Files that usually hold secrets are never fetched. Only public repositories work.
 
 ### Webhooks
 

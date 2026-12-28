@@ -129,3 +129,52 @@ export interface LiveNodeStatus {
   data?: unknown;
   ts: number;
 }
+
+export type GuideStatus = 'READING' | 'EXPLAINING' | 'READY' | 'FAILED';
+
+export interface GuideSummary {
+  id: string;
+  owner: string;
+  repo: string;
+  status: GuideStatus;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface GuideFacts {
+  repo: {
+    owner: string;
+    repo: string;
+    description: string | null;
+    homepage: string | null;
+    license: string | null;
+    branch: string;
+    commit: string;
+    committedAt: string | null;
+  };
+  fileCount: number;
+  incomplete: boolean;
+  languages: Array<{ name: string; percent: number }>;
+  stack: Array<{ name: string; category: string; path: string }>;
+  folders: Array<{ path: string; files: number; tests: number }>;
+  entryPoints: string[];
+  commands: Array<{ command: string; runs: string; path: string }>;
+  settings: Array<{ name: string; path: string }>;
+  docs: string[];
+}
+
+export interface GuideExplanation {
+  summary: string;
+  architecture: string;
+  flow: Array<{ title: string; detail: string; files: string[] }>;
+  components: Array<{ name: string; role: string; uses: string[]; files: string[] }>;
+  readingOrder: Array<{ path: string; why: string }>;
+  terms: Array<{ term: string; meaning: string }>;
+  watchOuts: Array<{ point: string; files: string[] }>;
+}
+
+export interface Guide extends GuideSummary {
+  facts: GuideFacts | null;
+  explanation: GuideExplanation | null;
+  filesRead: string[];
+}

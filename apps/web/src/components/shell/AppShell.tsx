@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import useSWR from 'swr';
 import { motion, MotionConfig } from 'framer-motion';
-import { LayoutList, LogOut, Menu, PanelLeft, Plus, Search, type LucideIcon } from 'lucide-react';
+import { BookOpen, LayoutList, LogOut, Menu, PanelLeft, Plus, Search, type LucideIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { PANEL } from '@/lib/motion';
@@ -73,6 +73,9 @@ function Shell({ children }: { children: React.ReactNode }) {
     });
   }, [mode]);
 
+  const section = pathname.startsWith('/guides')
+    ? { href: '/guides', label: 'Codebase guides' }
+    : { href: '/pipelines', label: 'Pipelines' };
   const current = pipelines?.find((p) => pathname.split('/')[2] === p.id);
 
   return (
@@ -118,21 +121,25 @@ function Shell({ children }: { children: React.ReactNode }) {
 
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
             <Link
-              href="/pipelines"
+              href={section.href}
               className={cn(
-                'rounded transition-colors duration-150 ease-swift hover:text-fg',
-                pathname === '/pipelines' ? 'text-fg' : 'text-muted'
+                'whitespace-nowrap rounded transition-colors duration-150 ease-swift hover:text-fg',
+                pathname === section.href ? 'text-fg' : 'text-muted'
               )}
             >
-              Pipelines
+              {section.label}
             </Link>
-            {pathname !== '/pipelines' && (
+            {pathname !== section.href && (
               <>
                 <span aria-hidden className="text-faint">
                   /
                 </span>
                 <span aria-current="page" className="truncate text-fg">
-                  {pathname === '/pipelines/new' ? 'New' : current?.name ?? 'Editor'}
+                  {section.href === '/guides'
+                    ? 'Guide'
+                    : pathname === '/pipelines/new'
+                      ? 'New'
+                      : current?.name ?? 'Editor'}
                 </span>
               </>
             )}
@@ -196,6 +203,9 @@ function SidebarNav({
         </NavItem>
         <NavItem id={id} rail={rail} href="/pipelines/new" icon={Plus} active={pathname === '/pipelines/new'}>
           New pipeline
+        </NavItem>
+        <NavItem id={id} rail={rail} href="/guides" icon={BookOpen} active={pathname.startsWith('/guides')}>
+          Codebase guides
         </NavItem>
 
         {pipelines && pipelines.length > 0 && (
