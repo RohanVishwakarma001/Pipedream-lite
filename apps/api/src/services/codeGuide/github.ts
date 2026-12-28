@@ -22,6 +22,16 @@ export interface Snapshot {
   branch: string;
   commit: string;
   committedAt: string | null;
+  stars: number;
+  forks: number;
+  /** GitHub counts open pull requests in this number too. */
+  openIssues: number;
+  topics: string[];
+  createdAt: string | null;
+  archived: boolean;
+  contributors: Array<{ login: string; commits: number }>;
+  commits: Array<{ sha: string; title: string; author: string | null; date: string | null }>;
+  release: { tag: string; publishedAt: string | null } | null;
   languages: Record<string, number>;
   files: RepoFile[];
   /** GitHub stops listing files in very large repositories. */
@@ -72,6 +82,9 @@ async function get(path: string): Promise<any> {
   throw new GuideError(`GitHub answered with an error (${res.status}). Try again in a moment.`);
 }
 
+/** An empty repository's lists come back with no body, or as something else entirely. */
+const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+
 export async function fetchSnapshot(ref: RepoRef): Promise<Snapshot> {
   const info = await get(`/repos/${ref.owner}/${ref.repo}`);
   // The server's token may see private code that the person asking may not.
@@ -83,6 +96,13 @@ export async function fetchSnapshot(ref: RepoRef): Promise<Snapshot> {
     get(`${base}/languages`),
   ]);
   const tree = await get(`${base}/git/trees/${head.sha}?recursive=1`);
+  // Nice to have. Without them, or if they use up GitHub's limit, the guide is still worth making.
+  const optional = (path: string) => get(`${base}${path}`).catch(() => null);
+  const [people, history, release] = await Promise.all([
+    optional('/contributors?per_page=10'),
+    optional(`/commits?sha=${head.sha}&per_page=10`),
+    optional('/releases/latest'),
+  ]);
 
   return {
     owner: info.owner.login,
@@ -93,6 +113,24 @@ export async function fetchSnapshot(ref: RepoRef): Promise<Snapshot> {
     branch: info.default_branch,
     commit: head.sha,
     committedAt: head.commit?.committer?.date ?? null,
+    stars: info.stargazers_count ?? 0,
+    forks: info.forks_count ?? 0,
+    openIssues: info.open_issues_count ?? 0,
+    topics: Array.isArray(info.topics) ? info.topics.slice(0, 12) : [],
+    createdAt: info.created_at ?? null,
+    archived: Boolean(info.archived),
+    contributors: list(people)
+      .filter((p) => p?.login)
+      .map((p) => ({ login: String(p.login), commits: Number(p.contributions) || 0 })),
+    commits: list(history)
+      .filter((c) => c?.sha && c.commit)
+      .map((c) => ({
+        sha: String(c.sha),
+        title: String(c.commit.message ?? '').split('\n')[0].slice(0, 160),
+        author: c.author?.login ?? c.commit.author?.name ?? null,
+        date: c.commit.committer?.date ?? null,
+      })),
+    release: release?.tag_name ? { tag: String(release.tag_name), publishedAt: release.published_at ?? null } : null,
     languages,
     files: tree.tree
       .filter((e: any) => e.type === 'blob' && e.mode !== '120000')
@@ -121,7 +159,7 @@ export async function fetchFiles(snap: Snapshot, paths: string[]): Promise<Map<s
       }
     }
   };
-  await Promise.all(Array.from({ length: 10 }, worker));
+  await Promise.all(Array.from({ length: 20 }, worker));
   // Keep the order they were asked for, not the order they arrived.
   return new Map(paths.filter((p) => found.has(p)).map((p) => [p, found.get(p)!]));
 }

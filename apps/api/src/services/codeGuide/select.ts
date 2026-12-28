@@ -20,6 +20,7 @@ const ENTRY =
 const CORE = /(^|\/)(routes?|controllers?|services?|handlers?|api|core|engine|workers?|models?|domain|lib|cmd|internal)\//i;
 
 export const isIgnored = (path: string) => SKIP_DIR.test(`${path}`) || SKIP_FILE.test(path);
+export const isSource = (path: string) => SOURCE.test(path);
 export const isTest = (path: string) => TEST.test(path);
 export const isEntry = (path: string) => ENTRY.test(path) && SOURCE.test(path) && !isTest(path) && !isIgnored(path);
 export const depthOf = (path: string) => path.split('/').length - 1;
@@ -45,8 +46,10 @@ function score({ path, size }: RepoFile, repo: string): number {
 }
 
 const MAX_FILE = 90_000;
-const MAX_TOTAL = 260_000;
-const MAX_FILES = 120;
+/** What the AI reads. Bounded by cost. */
+const FOR_AI = { total: 260_000, files: 120 };
+/** What the code map and other facts are drawn from. Bounded only by download time. */
+export const FOR_FACTS = { total: 2_500_000, files: 450 };
 const MAX_PER_FOLDER = 10;
 
 /**
@@ -54,7 +57,7 @@ const MAX_PER_FOLDER = 10;
  * secret. Each folder gets a limited share first, so that one large directory can't crowd out the
  * rest; whatever room is left then goes to the next best files anywhere.
  */
-export function selectFiles(files: RepoFile[], repo: string): string[] {
+export function selectFiles(files: RepoFile[], repo: string, max = FOR_AI): string[] {
   const ranked = files
     .filter((f) => f.size > 0 && f.size <= MAX_FILE && !isIgnored(f.path) && !SECRET.test(f.path))
     .map((f) => ({ ...f, score: score(f, repo) }))
@@ -66,10 +69,10 @@ export function selectFiles(files: RepoFile[], repo: string): string[] {
   let total = 0;
   for (const limit of [MAX_PER_FOLDER, Infinity]) {
     for (const f of ranked) {
-      if (picked.size >= MAX_FILES) break;
+      if (picked.size >= max.files) break;
       const folder = f.path.slice(0, f.path.lastIndexOf('/') + 1);
       const used = perFolder.get(folder) ?? 0;
-      if (picked.has(f.path) || used >= limit || total + f.size > MAX_TOTAL) continue;
+      if (picked.has(f.path) || used >= limit || total + f.size > max.total) continue;
       perFolder.set(folder, used + 1);
       picked.add(f.path);
       total += f.size;
