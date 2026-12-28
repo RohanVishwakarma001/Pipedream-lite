@@ -16,8 +16,9 @@ import ReactFlow, {
   useEdgesState,
   type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
-  type OnConnectStartParams,
+  type NodeChange,
   MarkerType,
   BackgroundVariant,
 } from 'reactflow';
@@ -26,18 +27,43 @@ const uuidv4 = () => crypto.randomUUID();
 import { nodeTypes } from './nodes';
 import { NodePalette, NODE_DEFINITIONS } from './NodePalette';
 import { NodeConfigPanel } from './NodeConfigPanel';
-import type { PipelineNode, PipelineEdge, LiveNodeStatus } from '@/types';
+import type { PipelineNode, PipelineEdge } from '@/types';
 import { cn } from '@/lib/utils';
+import { Plus, X } from 'lucide-react';
+import { Button } from '@/components/motion-primitives';
+import { edgeTypes, type PacketState } from './PacketEdge';
+
+interface NodeLive {
+  status: string;
+  data?: unknown;
+  durationMs?: number;
+}
+
+const EDGE_STYLE = {
+  type: 'packet',
+  animated: false,
+  markerEnd: { type: MarkerType.ArrowClosed, color: '#52525B', width: 16, height: 16 },
+  style: { stroke: '#3F3F46', strokeWidth: 1.5 },
+};
+
+function packetState(edge: Edge, live?: Record<string, NodeLive>): PacketState {
+  const source = live?.[edge.source]?.status;
+  const target = live?.[edge.target]?.status;
+  if (!source) return 'idle';
+  if (target === 'RUNNING') return 'active';
+  if (target === 'SUCCESS' || target === 'FAILED') return 'done';
+  return 'quiet';
+}
 
 interface Props {
   initialNodes: PipelineNode[];
   initialEdges: PipelineEdge[];
-  liveStatuses?: Record<string, { status: string; data?: unknown }>;
+  liveStatuses?: Record<string, NodeLive>;
   onChange?: (nodes: PipelineNode[], edges: PipelineEdge[]) => void;
   readOnly?: boolean;
 }
 
-function toFlowNode(n: PipelineNode, execStatus?: string): Node {
+function toFlowNode(n: PipelineNode, exec?: NodeLive): Node {
   return {
     id: n.id,
     type: n.type,
@@ -45,7 +71,8 @@ function toFlowNode(n: PipelineNode, execStatus?: string): Node {
     data: {
       label: n.name,
       config: n.config,
-      execStatus,
+      execStatus: exec?.status,
+      exec,
     },
     draggable: true,
     selectable: true,
@@ -60,10 +87,7 @@ function toFlowEdge(e: PipelineEdge): Edge {
     sourceHandle: e.sourceHandle ?? undefined,
     targetHandle: e.targetHandle ?? undefined,
     label: e.label,
-    type: 'smoothstep',
-    animated: false,
-    markerEnd: { type: MarkerType.ArrowClosed, color: '#4b5563' },
-    style: { stroke: '#4b5563', strokeWidth: 1.5 },
+    ...EDGE_STYLE,
   };
 }
 
@@ -103,7 +127,7 @@ export function PipelineCanvas({
   const flowNodes = useMemo(
     () =>
       pipelineNodes.map((n) =>
-        toFlowNode(n, liveStatuses?.[n.id]?.status)
+        toFlowNode(n, liveStatuses?.[n.id])
       ),
     [pipelineNodes, liveStatuses]
   );
@@ -115,6 +139,34 @@ export function PipelineCanvas({
   const [nodes, setNodes, onNodesChange] = useNodesState(flowNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(flowEdges);
 
+  // Packets follow the run. Derived here, so it never reaches the saved edges.
+  const packetEdges = useMemo(
+    () => edges.map((e) => ({ ...e, data: { state: packetState(e, liveStatuses) } })),
+    [edges, liveStatuses]
+  );
+
+  // Below `md` the step library is a sheet over the canvas.
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  // When a side panel opens or closes, keep whatever was centred in view centred.
+  useEffect(() => {
+    const el = reactFlowWrapper.current;
+    if (!el || !reactFlowInstance) return;
+    let { width, height } = el.getBoundingClientRect();
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect;
+      const { x, y, zoom } = reactFlowInstance.getViewport();
+      reactFlowInstance.setViewport({
+        x: x + (next.width - width) / 2,
+        y: y + (next.height - height) / 2,
+        zoom,
+      });
+      ({ width, height } = next);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [reactFlowInstance]);
+
   // Sync live statuses to nodes
   useEffect(() => {
     if (!liveStatuses) return;
@@ -124,6 +176,7 @@ export function PipelineCanvas({
         data: {
           ...n.data,
           execStatus: liveStatuses[n.id]?.status,
+          exec: liveStatuses[n.id],
         },
       }))
     );
@@ -131,8 +184,14 @@ export function PipelineCanvas({
 
   // Reset when initialNodes/edges change (e.g. loading a different version)
   useEffect(() => {
-    const fn = initialNodes.map((n) => toFlowNode(n, liveStatuses?.[n.id]?.status));
-    setNodes(fn);
+    // Merge into the existing nodes, so an edit doesn't drop the selection or measured size.
+    setNodes((prev) => {
+      const byId = new Map(prev.map((n) => [n.id, n]));
+      return initialNodes.map((n) => ({
+        ...byId.get(n.id),
+        ...toFlowNode(n, liveStatuses?.[n.id]),
+      }));
+    });
     setPipelineNodes(initialNodes);
   }, [initialNodes]);
 
@@ -148,15 +207,49 @@ export function PipelineCanvas({
     [onChange]
   );
 
+  // Moves and keyboard deletes happen inside React Flow. Flag them here, then report
+  // them once nodes and edges have both settled.
+  const canvasEdited = useRef(false);
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      if (changes.some((c) => c.type === 'remove' || (c.type === 'position' && !c.dragging))) {
+        canvasEdited.current = true;
+      }
+      onNodesChange(changes);
+    },
+    [onNodesChange]
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      if (changes.some((c) => c.type === 'remove')) canvasEdited.current = true;
+      onEdgesChange(changes);
+    },
+    [onEdgesChange]
+  );
+
+  useEffect(() => {
+    if (!canvasEdited.current) return;
+    canvasEdited.current = false;
+    // A plain click also ends a "drag", so check that something really changed.
+    const saved = new Map(initialNodes.map((n) => [n.id, n.position]));
+    const unchanged =
+      nodes.length === initialNodes.length &&
+      edges.length === initialEdges.length &&
+      nodes.every((n) => {
+        const p = saved.get(n.id);
+        return p && p.x === n.position.x && p.y === n.position.y;
+      });
+    if (!unchanged) notifyChange(nodes, edges);
+  }, [nodes, edges, initialNodes, initialEdges, notifyChange]);
+
   const onConnect = useCallback(
     (params: Connection) => {
       const newEdge: Edge = {
         ...params,
         id: `edge-${uuidv4()}`,
-        type: 'smoothstep',
-        animated: false,
-        markerEnd: { type: MarkerType.ArrowClosed, color: '#4b5563' },
-        style: { stroke: '#4b5563', strokeWidth: 1.5 },
+        ...EDGE_STYLE,
       } as Edge;
       setEdges((eds) => {
         const next = addEdge(newEdge, eds);
@@ -293,23 +386,39 @@ export function PipelineCanvas({
     ? pipelineNodes.find((n) => n.id === selectedNodeId) ?? null
     : null;
 
+  const addTrigger = () => {
+    const def = NODE_DEFINITIONS[0];
+    addNewNode(def.type, def.label, { ...def.defaultConfig });
+  };
+
   return (
-    <div className="flex h-full w-full overflow-hidden">
-      {/* Node Palette */}
+    <div className="relative flex h-full w-full min-w-0 overflow-hidden">
+      {/* Step library */}
       {!readOnly && (
-        <div className="w-52 flex-shrink-0">
-          <NodePalette onAddNode={addNewNode} />
+        <div
+          className={cn(
+            'absolute inset-y-0 left-0 z-20 w-60 flex-shrink-0 md:relative md:block',
+            !libraryOpen && 'hidden'
+          )}
+        >
+          <NodePalette
+            onAddNode={(...args) => {
+              addNewNode(...args);
+              setLibraryOpen(false);
+            }}
+          />
         </div>
       )}
 
       {/* Canvas */}
-      <div ref={reactFlowWrapper} className="flex-1 relative">
+      <div ref={reactFlowWrapper} className="relative min-w-0 flex-1">
         <ReactFlow
           nodes={nodes}
-          edges={edges}
+          edges={packetEdges}
           nodeTypes={nodeTypes}
-          onNodesChange={!readOnly ? onNodesChange : undefined}
-          onEdgesChange={!readOnly ? onEdgesChange : undefined}
+          edgeTypes={edgeTypes}
+          onNodesChange={!readOnly ? handleNodesChange : undefined}
+          onEdgesChange={!readOnly ? handleEdgesChange : undefined}
           onConnect={!readOnly ? onConnect : undefined}
           onNodeClick={onNodeClick}
           onPaneClick={onPaneClick}
@@ -318,51 +427,68 @@ export function PipelineCanvas({
           onInit={setReactFlowInstance}
           onNodesDelete={!readOnly ? onNodesDelete : undefined}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
           deleteKeyCode={['Backspace', 'Delete']}
-          className="bg-gray-950"
+          className="bg-canvas"
           proOptions={{ hideAttribution: true }}
         >
           <Background
             variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1}
-            color="#1f2937"
+            gap={24}
+            size={1.25}
+            color="rgba(255,255,255,0.11)"
           />
-          <Controls
-            className="!bg-gray-800 !border-gray-700 !shadow-xl"
-            showInteractive={false}
-          />
+          <Controls showInteractive={false} />
           <MiniMap
-            className="!bg-gray-900 !border-gray-700"
+            className="!hidden xl:!block"
+            style={{ width: 148, height: 96 }}
+            nodeBorderRadius={12}
             nodeColor={(n) => {
               const status = n.data?.execStatus;
-              if (status === 'SUCCESS') return '#10b981';
+              if (status === 'SUCCESS' || status === 'RUNNING') return '#10b981';
               if (status === 'FAILED') return '#ef4444';
-              if (status === 'RUNNING') return '#3b82f6';
-              return '#374151';
+              return '#3F3F46';
             }}
-            maskColor="rgba(0,0,0,0.4)"
+            maskColor="rgba(9,9,11,0.7)"
           />
         </ReactFlow>
 
+        {!readOnly && (
+          <Button
+            onClick={() => setLibraryOpen((o) => !o)}
+            aria-expanded={libraryOpen}
+            className={cn('absolute top-3 z-20 md:hidden', libraryOpen ? 'left-[252px]' : 'left-3')}
+          >
+            {libraryOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {libraryOpen ? 'Close' : 'Add step'}
+          </Button>
+        )}
+
         {/* Empty state */}
         {nodes.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
             <div className="text-center">
-              <div className="text-4xl mb-3">⚡</div>
-              <div className="text-sm font-medium text-gray-400">
-                Drag nodes from the left panel
-              </div>
-              <div className="text-xs text-gray-600 mt-1">
-                Start with a Webhook Trigger node
-              </div>
+              <h2 className="text-lg font-semibold">Start with a webhook</h2>
+              <p className="mx-auto mt-1.5 max-w-[34ch] text-sm text-muted">
+                It gives this pipeline a URL. Paste that into Razorpay, Shopify or your own app.
+              </p>
+              {!readOnly && (
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={addTrigger}
+                  className="pointer-events-auto mt-5"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add webhook trigger
+                </Button>
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Node Config Panel */}
+      {/* Step settings */}
       {!readOnly && (
         <NodeConfigPanel
           node={selectedNode}

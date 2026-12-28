@@ -12,6 +12,11 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
 }
 
+/** Whole-number success rate. Rounds down, so 100% always means nothing failed. */
+export function successRate(ok: number, total: number): number {
+  return total > 0 ? Math.floor((ok / total) * 100) : 0;
+}
+
 export function formatDate(date: string | Date | null | undefined): string {
   if (!date) return '—';
   return new Date(date).toLocaleString('en-US', {

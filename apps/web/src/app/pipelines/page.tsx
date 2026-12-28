@@ -1,234 +1,211 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import useSWR from 'swr';
-import { motion } from 'framer-motion';
-import {
-  Plus,
-  Play,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Zap,
-  ChevronRight,
-  Trash2,
-  Copy,
-  ExternalLink,
-} from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Plus, RotateCw } from 'lucide-react';
 import { api } from '@/lib/api';
-import { cn, formatDuration, timeAgo, copyToClipboard, getWebhookUrl } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { SPRING } from '@/lib/motion';
 import type { Pipeline } from '@/types';
+import {
+  Button,
+  ButtonLink,
+  Magnetic,
+  SlidingPill,
+  Stagger,
+  StaggerItem,
+} from '@/components/motion-primitives';
+import { ActivityStream } from '@/components/dashboard/ActivityStream';
+import { FlowHero } from '@/components/dashboard/FlowHero';
+import { MetricsBento } from '@/components/dashboard/MetricsBento';
+import { PipelineRow } from '@/components/dashboard/PipelineRow';
+import { ConfirmDialog } from '@/components/ui/Modal';
 
 const fetcher = () => api.pipelines.list();
 
-const statusBadge: Record<string, { label: string; icon: typeof CheckCircle2; cls: string }> = {
-  SUCCESS: { label: 'Success', icon: CheckCircle2, cls: 'text-emerald-400 bg-emerald-400/10' },
-  FAILED: { label: 'Failed', icon: XCircle, cls: 'text-red-400 bg-red-400/10' },
-  RUNNING: { label: 'Running', icon: Play, cls: 'text-blue-400 bg-blue-400/10' },
-};
+const FILTERS: Array<{ id: string; label: string; match: (p: Pipeline) => boolean }> = [
+  { id: 'all', label: 'All', match: () => true },
+  { id: 'live', label: 'Live', match: (p) => p.isDeployed },
+  { id: 'draft', label: 'Drafts', match: (p) => !p.isDeployed },
+  { id: 'failing', label: 'Failing', match: (p) => p.lastRun?.status === 'FAILED' },
+];
 
-function PipelineCard({ pipeline, onDelete }: { pipeline: Pipeline; onDelete: (id: string) => void }) {
-  const [copied, setCopied] = useState(false);
-  const lastRun = pipeline.lastRun;
-  const badgeCfg = lastRun ? statusBadge[lastRun.status] : null;
-
-  const handleCopy = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    copyToClipboard(getWebhookUrl(pipeline.webhookKey));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="group relative"
-    >
-      <Link href={`/pipelines/${pipeline.id}`}>
-        <div className="bg-gray-900 border border-gray-800 rounded-xl p-5 hover:border-gray-700 hover:bg-gray-800/60 transition-all duration-200 cursor-pointer">
-          {/* Top row */}
-          <div className="flex items-start justify-between gap-3 mb-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={cn(
-                  'w-2.5 h-2.5 rounded-full flex-shrink-0 mt-0.5',
-                  pipeline.isDeployed ? 'bg-emerald-400' : 'bg-gray-600'
-                )}
-              />
-              <h3 className="text-sm font-semibold text-white truncate">{pipeline.name}</h3>
-            </div>
-            {badgeCfg && (
-              <div className={cn('flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full flex-shrink-0', badgeCfg.cls)}>
-                <badgeCfg.icon className="w-2.5 h-2.5" />
-                {badgeCfg.label}
-              </div>
-            )}
-          </div>
-
-          {pipeline.description && (
-            <p className="text-xs text-gray-500 mb-3 leading-relaxed line-clamp-2">
-              {pipeline.description}
-            </p>
-          )}
-
-          {/* Tags */}
-          {pipeline.tags && pipeline.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mb-3">
-              {pipeline.tags.slice(0, 3).map((tag) => (
-                <span
-                  key={tag}
-                  className="text-[10px] px-2 py-0.5 bg-gray-800 text-gray-400 rounded-full border border-gray-700"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Stats row */}
-          <div className="flex items-center gap-4 text-[11px] text-gray-500">
-            <div className="flex items-center gap-1">
-              <Play className="w-3 h-3" />
-              <span>{pipeline._count?.runs ?? 0} runs</span>
-            </div>
-            {pipeline.successCount !== undefined && pipeline._count?.runs ? (
-              <div className="flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                <span>
-                  {Math.round((pipeline.successCount / pipeline._count.runs) * 100)}%
-                </span>
-              </div>
-            ) : null}
-            {lastRun && (
-              <div className="flex items-center gap-1 ml-auto">
-                <Clock className="w-3 h-3" />
-                <span>{timeAgo(lastRun.startedAt)}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Webhook URL */}
-          {pipeline.isDeployed && (
-            <div className="mt-3 pt-3 border-t border-gray-800 flex items-center gap-2">
-              <span className="font-mono text-[9px] text-gray-600 flex-1 truncate">
-                /webhook/{pipeline.webhookKey}
-              </span>
-              <button
-                onClick={handleCopy}
-                className="text-[10px] text-gray-500 hover:text-brand-400 flex items-center gap-1 transition-colors"
-              >
-                <Copy className="w-3 h-3" />
-                {copied ? 'Copied!' : 'Copy'}
-              </button>
-            </div>
-          )}
-        </div>
-      </Link>
-
-      {/* Hover actions */}
-      <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
-        <Link
-          href={`/pipelines/${pipeline.id}`}
-          className="p-1.5 bg-gray-800 border border-gray-700 rounded-lg text-gray-400 hover:text-white hover:border-gray-600 transition-colors"
-        >
-          <ExternalLink className="w-3 h-3" />
-        </Link>
-        <button
-          onClick={(e) => {
-            e.preventDefault();
-            if (confirm('Delete this pipeline?')) onDelete(pipeline.id);
-          }}
-          className="p-1.5 bg-gray-800 border border-gray-700 rounded-lg text-gray-400 hover:text-red-400 hover:border-red-400/30 transition-colors"
-        >
-          <Trash2 className="w-3 h-3" />
-        </button>
-      </div>
-    </motion.div>
-  );
+function summary(pipelines?: Pipeline[]) {
+  if (!pipelines) return 'Loading your pipelines.';
+  if (pipelines.length === 0) return 'Start with a webhook, then add the steps that should follow it.';
+  const live = pipelines.filter((p) => p.isDeployed).length;
+  const failing = pipelines.filter((p) => p.lastRun?.status === 'FAILED').length;
+  return [
+    live === 0
+      ? 'Nothing is deployed yet.'
+      : `${live} of ${pipelines.length} ${live === 1 ? 'is' : 'are'} listening for webhooks.`,
+    failing > 0 && `${failing} failed on the last run.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 export default function PipelinesPage() {
-  const { data: pipelines, error, mutate } = useSWR('pipelines', fetcher, {
+  const { data: pipelines, error, mutate } = useSWR<Pipeline[]>('pipelines', fetcher, {
     refreshInterval: 10000,
   });
+  const [filter, setFilter] = useState('all');
+  const [toDelete, setToDelete] = useState<Pipeline | null>(null);
 
   const handleDelete = async (id: string) => {
     await api.pipelines.delete(id);
     mutate();
   };
 
-  if (error) {
+  if (error && !pipelines) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="text-center">
-          <div className="text-red-400 text-sm mb-2">Failed to connect to server</div>
-          <div className="text-gray-600 text-xs">Make sure the server is running on port 4000</div>
+      <div className="flex min-h-[calc(100dvh-3rem)] items-center justify-center p-6">
+        <div role="alert" className="max-w-sm text-center">
+          <h1 className="text-lg font-semibold">Can’t reach the API</h1>
+          <p className="mt-2 text-sm text-muted">
+            The server isn’t answering. If you’re running locally, check that the API is up on its
+            configured port.
+          </p>
+          <Button onClick={() => mutate()} className="mt-5">
+            <RotateCw className="h-3.5 w-3.5" />
+            Try again
+          </Button>
         </div>
       </div>
     );
   }
 
+  const shown = pipelines?.filter(FILTERS.find((f) => f.id === filter)!.match) ?? [];
+
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="max-w-6xl mx-auto p-6">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
+    <div className="relative">
+      <div
+        aria-hidden
+        className="bg-hairline-grid pointer-events-none absolute inset-x-0 top-0 h-[560px] [mask-image:linear-gradient(to_bottom,#000_40%,transparent)]"
+      />
+
+      <div className="relative mx-auto max-w-[1160px] px-4 pb-20 sm:px-6">
+        <Stagger className="grid items-center gap-10 py-10 sm:py-14 lg:grid-cols-[minmax(0,5fr)_minmax(0,8fr)] lg:gap-14">
           <div>
-            <h1 className="text-2xl font-bold text-white">Pipelines</h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              {pipelines?.length ?? '—'} pipeline{pipelines?.length !== 1 ? 's' : ''}
-            </p>
+            <StaggerItem>
+              <h1 className="text-[40px] font-semibold leading-[1.05] tracking-[-0.03em] sm:text-[52px]">
+                {pipelines?.length === 0 ? 'Build your first pipeline' : 'Pipelines'}
+              </h1>
+            </StaggerItem>
+            <StaggerItem>
+              <p className="mt-4 max-w-[38ch] text-[15px] leading-6 text-muted">{summary(pipelines)}</p>
+            </StaggerItem>
+            <StaggerItem className="mt-7">
+              <Magnetic>
+                <ButtonLink href="/pipelines/new" variant="primary" size="md">
+                  <Plus className="h-4 w-4" />
+                  New pipeline
+                </ButtonLink>
+              </Magnetic>
+            </StaggerItem>
           </div>
-          <Link
-            href="/pipelines/new"
-            className="flex items-center gap-2 px-4 py-2 bg-brand-500 hover:bg-brand-400 text-white text-sm font-medium rounded-xl transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            New Pipeline
-          </Link>
-        </div>
+          <StaggerItem>
+            <FlowHero />
+          </StaggerItem>
+        </Stagger>
 
-        {/* Loading */}
-        {!pipelines && !error && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[...Array(3)].map((_, i) => (
-              <div key={i} className="h-44 bg-gray-900 border border-gray-800 rounded-xl animate-pulse" />
-            ))}
-          </div>
+        {error && (
+          <p role="status" className="mb-3 rounded-lg border border-queued/30 bg-queued/10 px-3 py-2 text-sm text-queued-soft">
+            The API stopped answering, so this may be out of date. Retrying.
+          </p>
         )}
 
-        {/* Empty state */}
-        {pipelines?.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-24 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-gray-900 border border-gray-800 flex items-center justify-center mb-4">
-              <Zap className="w-8 h-8 text-gray-600" />
+        {pipelines?.length !== 0 && (
+          <div className="flex flex-col gap-10">
+            {/* On small screens the list comes first. */}
+            <div className="order-2 lg:order-1">
+              <MetricsBento pipelines={pipelines} />
             </div>
-            <h2 className="text-lg font-semibold text-white mb-2">No pipelines yet</h2>
-            <p className="text-sm text-gray-500 max-w-xs mb-6">
-              Create your first pipeline to start wiring APIs together visually.
-            </p>
-            <Link
-              href="/pipelines/new"
-              className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-400 text-white text-sm font-medium rounded-xl transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              Create Pipeline
-            </Link>
-          </div>
-        )}
 
-        {/* Grid */}
-        {pipelines && pipelines.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {pipelines.map((p: Pipeline) => (
-              <PipelineCard key={p.id} pipeline={p} onDelete={handleDelete} />
-            ))}
+            <div className="order-1 grid items-start gap-8 lg:order-2 lg:grid-cols-[minmax(0,1fr)_328px] lg:gap-6">
+              <section aria-label="All pipelines" className="min-w-0">
+                <div role="group" aria-label="Filter pipelines" className="mb-3 flex gap-0.5">
+                  {FILTERS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={filter === f.id}
+                      onClick={() => setFilter(f.id)}
+                      className={cn(
+                        'relative h-8 rounded-md px-3 text-sm transition-colors duration-150 ease-swift',
+                        filter === f.id ? 'text-fg' : 'text-muted hover:text-fg'
+                      )}
+                    >
+                      {filter === f.id && <SlidingPill id="pipeline-filter" />}
+                      <span className="relative">
+                        {f.label}
+                        {pipelines && (
+                          <span className="data ml-1.5 text-xs text-faint">
+                            {pipelines.filter(f.match).length}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="panel overflow-hidden">
+                  {!pipelines &&
+                    [0, 1, 2].map((i) => (
+                      <div key={i} className="flex gap-3 border-b border-line p-4 last:border-b-0">
+                        <div className="h-8 w-8 animate-pulse rounded-md bg-white/[0.05]" />
+                        <div className="flex-1 space-y-2.5 py-1">
+                          <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/[0.06]" />
+                          <div className="h-3 w-3/5 animate-pulse rounded bg-white/[0.04]" />
+                          <div className="h-3 w-1/4 animate-pulse rounded bg-white/[0.04]" />
+                        </div>
+                      </div>
+                    ))}
+
+                  <AnimatePresence initial={false} mode="popLayout">
+                    {shown.map((p) => (
+                      <motion.div
+                        key={p.id}
+                        layout="position"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={SPRING}
+                        className="border-b border-line last:border-b-0"
+                      >
+                        <PipelineRow pipeline={p} onDelete={setToDelete} />
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+
+                  {pipelines && shown.length === 0 && (
+                    <p className="px-4 py-12 text-center text-sm text-muted">
+                      {filter === 'failing'
+                        ? 'No pipeline failed on its last run.'
+                        : filter === 'live'
+                          ? 'Nothing is deployed yet. Open a pipeline and deploy it to go live.'
+                          : 'No drafts. Everything is deployed.'}
+                    </p>
+                  )}
+                </div>
+              </section>
+
+              {pipelines && <ActivityStream pipelines={pipelines} />}
+            </div>
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        title={`Delete ${toDelete?.name ?? 'pipeline'}?`}
+        body="Its versions and run history go too, and its webhook stops answering. This can’t be undone."
+        confirmLabel="Delete pipeline"
+        danger
+        onConfirm={() => handleDelete(toDelete!.id)}
+        onClose={() => setToDelete(null)}
+      />
     </div>
   );
 }
