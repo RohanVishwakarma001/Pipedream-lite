@@ -146,9 +146,15 @@ function PipelineEditor({ id }: { id: string }) {
   const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
+  // The saved version on the canvas. Deploy names it, so what goes live is always what you see.
+  const shownVersionId = useRef<string>();
+  // A save that failed here may still reach the server later. Reloading could then replace newer work with it.
+  const keepCanvas = useRef(false);
+
   const loadVersion = (data: any) => {
     const v = currentVersion(data);
-    if (v && !isDirty) {
+    if (v && !isDirty && !keepCanvas.current) {
+      shownVersionId.current = v.id;
       setCurrentNodes(v.nodes || []);
       setCurrentEdges(v.edges || []);
     }
@@ -231,11 +237,12 @@ function PipelineEditor({ id }: { id: string }) {
     setIsDirty(true);
   }, []);
 
-  const handleSave = async () => {
-    if (!pipeline) return;
+  /** Returns the ID of the version it saved, or null if it couldn't. */
+  const handleSave = async (): Promise<string | null> => {
+    if (!pipeline) return null;
     setSaving(true);
     try {
-      await api.pipelines.update(id, {
+      const { savedVersionId } = await api.pipelines.update(id, {
         name: pipeline.name,
         description: pipeline.description,
         tags: pipeline.tags,
@@ -245,19 +252,25 @@ function PipelineEditor({ id }: { id: string }) {
       setIsDirty(false);
       mutate();
       mutateVersions();
+      pendingTest.current = null;
+      shownVersionId.current = savedVersionId;
       showToast('Saved');
+      return savedVersionId;
     } catch (e: any) {
+      keepCanvas.current = true;
       showToast(e.message, 'error');
+      return null;
     } finally {
       setSaving(false);
     }
   };
 
   const handleDeploy = async () => {
-    if (isDirty) await handleSave();
+    // If the save failed, deploying now would put the previous version live.
+    if (isDirty && !(await handleSave())) return;
     setDeploying(true);
     try {
-      const result = await api.pipelines.deploy(id);
+      const result = await api.pipelines.deploy(id, shownVersionId.current);
       mutate();
       mutateKey('pipelines');
       showToast(`Deployed v${result.version}. The webhook is live.`);
@@ -268,6 +281,9 @@ function PipelineEditor({ id }: { id: string }) {
     }
   };
 
+  // The last test that got no answer. Trying it again reuses its key, so its steps can't run twice.
+  const pendingTest = useRef<{ key: string; payload: string } | null>(null);
+
   const handleTest = async () => {
     setTesting(true);
     setLiveNodeStatuses({});
@@ -277,8 +293,16 @@ function PipelineEditor({ id }: { id: string }) {
       try {
         payload = JSON.parse(testPayload);
       } catch {}
-      const result = await api.pipelines.test(id, payload);
-      setActiveRunId(result.runId);
+      if (pendingTest.current?.payload !== testPayload) {
+        pendingTest.current = { key: `${Date.now()}-${Math.random()}`, payload: testPayload };
+      }
+      const result = await api.pipelines.test(id, payload, pendingTest.current!.key);
+      pendingTest.current = null;
+      mutateRuns();
+      // An earlier try may have finished already, and then no more live updates will come.
+      const done = result.duplicate && (await api.pipelines.run(id, result.runId)).status !== 'RUNNING';
+      if (done) showToast('That test had already run. See the log.');
+      else setActiveRunId(result.runId);
     } catch (e: any) {
       showToast(e.message, 'error');
     } finally {
@@ -289,6 +313,7 @@ function PipelineEditor({ id }: { id: string }) {
   const handleRollback = async (versionId: string, version: number) => {
     try {
       await api.pipelines.rollback(id, versionId);
+      keepCanvas.current = false;
       mutate();
       mutateVersions();
       setShowVersions(false);
@@ -300,7 +325,7 @@ function PipelineEditor({ id }: { id: string }) {
 
   const handleExport = () => {
     if (!pipeline) return;
-    api.pipelines.export(id, pipeline.name);
+    api.pipelines.export(id, pipeline.name).catch((e: any) => showToast(e.message, 'error'));
   };
 
   const handleCopyWebhook = () => {

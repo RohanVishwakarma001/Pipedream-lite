@@ -7,6 +7,7 @@ import useSWR from 'swr';
 import { Loader2, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { timeAgo } from '@/lib/utils';
+import { useDeletes } from '@/hooks/useDeletes';
 import type { GuideSummary } from '@/types';
 import { Button } from '@/components/motion-primitives';
 import { ConfirmDialog } from '@/components/ui/Modal';
@@ -18,9 +19,10 @@ const STATUS = { READING: 'Reading the code…', EXPLAINING: 'Writing…', READY
 
 export default function GuidesPage() {
   const router = useRouter();
-  const { data: guides, error: loadError, mutate } = useSWR<GuideSummary[]>('guides', () => api.guides.list(), {
+  const { data, error: loadError, mutate } = useSWR<GuideSummary[]>('guides', () => api.guides.list(), {
     refreshInterval: (list) => (list?.some(isRunning) ? 3000 : 0),
   });
+  const { visible: guides, remove } = useDeletes(data, mutate, api.guides.delete);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -28,14 +30,9 @@ export default function GuidesPage() {
 
   const [deleteError, setDeleteError] = useState('');
 
-  /** The row goes at once, and comes back if the server refuses. */
   const handleDelete = (target: GuideSummary) => {
     setDeleteError('');
-    mutate(api.guides.delete(target.id).then(() => undefined), {
-      optimisticData: (list) => (list ?? []).filter((g) => g.id !== target.id),
-      populateCache: false,
-      rollbackOnError: true,
-    }).catch((e) => setDeleteError(`The ${target.repo} guide wasn’t deleted. ${e?.message || 'Try again.'}`));
+    remove(target.id).catch((e) => setDeleteError(`The ${target.repo} guide wasn’t deleted. ${e?.message || 'Try again.'}`));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

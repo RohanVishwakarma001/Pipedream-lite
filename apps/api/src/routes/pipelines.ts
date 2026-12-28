@@ -166,7 +166,7 @@ router.put('/:id', async (req, res) => {
 
     const nextVersion = (existing.versions[0]?.version || 0) + 1;
 
-    const [updated] = await prisma.$transaction([
+    const [updated, saved] = await prisma.$transaction([
       prisma.pipeline.update({
         where: { id: req.params.id },
         data: { name, description, tags: tags || [], updatedAt: new Date() },
@@ -181,7 +181,7 @@ router.put('/:id', async (req, res) => {
       }),
     ]);
 
-    res.json(updated);
+    res.json({ ...updated, savedVersionId: saved.id });
   } catch {
     res.status(500).json({ error: 'Failed to update pipeline' });
   }
@@ -199,11 +199,14 @@ router.delete('/:id', async (req, res) => {
 });
 
 // POST /pipelines/:id/deploy
+// Deploys `versionId` if given, or else the latest. The editor names the version it has just saved,
+// so an earlier save that arrives late can't be deployed in its place.
 router.post('/:id/deploy', async (req, res) => {
+  const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId : undefined;
   try {
     const pipeline = await prisma.pipeline.findUnique({
       where: { id: req.params.id },
-      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+      include: { versions: { where: { id: versionId }, orderBy: { version: 'desc' }, take: 1 } },
     });
     if (!pipeline) return res.status(404).json({ error: 'Pipeline not found' });
 
@@ -351,8 +354,10 @@ router.post('/:id/test', async (req, res) => {
       timestamp: new Date().toISOString(),
     };
 
-    const runId = await startRun(version, testPayload);
-    res.json({ runId, status: 'queued' });
+    // The editor sends the same key when it retries, so a lost answer can't run the steps twice.
+    const key = req.get('idempotency-key');
+    const { runId, duplicate } = await startRun(version, testPayload, key && `test:${key}`);
+    res.json({ runId, status: 'queued', duplicate });
   } catch (err) {
     if (err instanceof QueueDownError) {
       return res.status(503).json({ error: 'The job queue is unavailable. Try again in a moment.' });

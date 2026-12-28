@@ -33,8 +33,10 @@ async function stop() {
   stopping = true;
   log.info('stopping');
   setTimeout(() => process.exit(1), 25_000).unref();
-  io.close(); // also closes the HTTP server
-  await Promise.allSettled(workers.map((w) => w.close()));
+  // Closing Socket.io closes the HTTP server too. Requests being answered still need the queue and the
+  // database, so those wait until the last one is done.
+  const requestsDone = new Promise<void>((resolve) => void io.close(() => resolve()));
+  await Promise.allSettled([requestsDone, ...workers.map((w) => w.close())]);
   await closeQueues();
   await prisma.$disconnect();
   process.exit(0);

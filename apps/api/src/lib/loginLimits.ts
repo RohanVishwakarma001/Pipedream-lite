@@ -25,4 +25,5 @@ export async function allowLogin(email: string): Promise<boolean> {
   return (await hit(keyFor(email), WINDOW_MS)).count <= MAX_FAILURES;
 }
 
-export const loginSucceeded = (email: string) => forget(keyFor(email));
+/** Keeps trying if Redis is down, or the old failures could lock the account out once it is back. */
+export const loginSucceeded = (email: string) => forget(keyFor(email), WINDOW_MS);

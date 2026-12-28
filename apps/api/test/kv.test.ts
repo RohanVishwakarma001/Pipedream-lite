@@ -8,7 +8,7 @@ if (!REAL) vi.doMock('ioredis', async () => ({ default: (await import('./fakeRed
 process.env.REDIS_URL = REAL ?? 'redis://127.0.0.1:1';
 process.env.BETTER_AUTH_SECRET = 'test-secret-that-is-at-least-32-characters';
 
-const { claim, forget, hit, isPending, readCache, settleClaim, writeCache } = await import('../src/lib/kv');
+const { cached, forget, hit, invalidate, lock } = await import('../src/lib/kv');
 const { failFastRedis, redis } = await import('../src/lib/redis');
 await vi.waitFor(() => expect(failFastRedis.status).toBe('ready'), 5_000);
 afterAll(() => {
@@ -34,26 +34,52 @@ describe('shared state', () => {
     expect((await hit(k, 300)).count).toBe(1);
   });
 
-  it('caches values until they expire or are forgotten', async () => {
+  it('caches values until they expire or are invalidated', async () => {
     const k = key();
-    expect(await readCache(k)).toBeNull();
-    await writeCache(k, { a: [1] }, 200);
-    expect(await readCache(k)).toEqual({ a: [1] });
+    let value: number | null = null;
+    const read = () => cached(k, 200, async () => value);
+    expect(await read()).toBeNull();
+    value = 1;
+    expect(await read()).toBe(1); // nulls aren't cached
+    value = 2;
+    expect(await read()).toBe(1);
     await wait(300);
-    expect(await readCache(k)).toBeNull();
-    await writeCache(k, 1, 10_000);
-    await forget(k);
-    expect(await readCache(k)).toBeNull();
+    expect(await read()).toBe(2);
+    value = 3;
+    await invalidate(k);
+    expect(await read()).toBe(3);
   });
 
-  it('gives an idempotency key to one request only', async () => {
+  it('ignores a slow lookup that began before the value was invalidated', async () => {
     const k = key();
-    const claims = await Promise.all([claim(k, 5_000), claim(k, 5_000), claim(k, 5_000)]);
-    expect(claims.filter((c) => c === null)).toHaveLength(1);
-    expect(claims.filter((c) => c !== null && isPending(c))).toHaveLength(2);
-    await settleClaim(k, 'run_1', 5_000);
-    expect(await claim(k, 5_000)).toBe('run_1');
+    const slow = cached(k, 5_000, async () => {
+      await invalidate(k); // a deploy lands while the old version is being read
+      return 'old';
+    });
+    expect(await slow).toBe('old');
+    expect(await cached(k, 5_000, async () => 'new')).toBe('new');
+    expect(await cached(k, 5_000, async () => 'newer')).toBe('new');
+  });
+
+  it('gives a lock to one caller, and to nobody when Redis is down', async () => {
+    const k = key();
+    const got = await Promise.all([lock(k, 5_000), lock(k, 5_000), lock(k, 5_000)]);
+    expect(got.filter(Boolean)).toHaveLength(1);
     await forget(k);
+    expect(await lock(k, 5_000)).toBe(true);
+    const set = vi.spyOn(failFastRedis, 'set').mockRejectedValueOnce(new Error('down'));
+    await expect(lock(key(), 5_000)).rejects.toThrow('down');
+    set.mockRestore();
+  });
+
+  it('deletes a key once Redis is back, if asked to keep trying', async () => {
+    const k = key();
+    await hit(k, 60_000);
+    const del = vi.spyOn(failFastRedis, 'del').mockRejectedValueOnce(new Error('down'));
+    await forget(k, 60_000);
+    expect(await failFastRedis.get(k)).toBe('1');
+    del.mockRestore();
+    await vi.waitFor(async () => expect(await failFastRedis.get(k)).toBeNull(), { timeout: 5_000, interval: 200 });
   });
 });
 

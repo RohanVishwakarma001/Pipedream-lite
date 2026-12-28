@@ -3,9 +3,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { GUIDES_PER_DAY } from '../lib/env';
 import { prisma } from '../lib/prisma';
-import { forget, hit } from '../lib/kv';
+import { forget, lock } from '../lib/kv';
 import { log } from '../lib/log';
-import { queueGuide, QueueDownError } from '../lib/queue';
+import { isGuideQueued, queueGuide, QueueDownError } from '../lib/queue';
 import { limitUser, requireUser } from '../lib/session';
 import { STALE_MS } from '../services/codeGuide';
 import { parseRepoUrl } from '../services/codeGuide/github';
@@ -13,14 +13,17 @@ import { parseRepoUrl } from '../services/codeGuide/github';
 const router = Router();
 router.use(requireUser, limitUser);
 
+const UNAVAILABLE = 'Guides are unavailable right now. Try again in a moment.';
+
 const LIST_FIELDS = {
   id: true, owner: true, repo: true, status: true, note: true, createdAt: true, updatedAt: true,
 } as const;
 
-/** A guide still "running" long after its last save was cut off by a restart. */
-function settle<T extends { status: string; note: string | null; updatedAt: Date }>(guide: T): T {
+/** A guide still "running" long after its last save was cut off by a restart, unless it is waiting its turn. */
+async function settle<T extends { id: string; status: string; note: string | null; updatedAt: Date }>(guide: T): Promise<T> {
   const running = guide.status === 'READING' || guide.status === 'EXPLAINING';
   if (!running || Date.now() - guide.updatedAt.getTime() < STALE_MS) return guide;
+  if (await isGuideQueued(guide.id)) return guide;
   return { ...guide, status: 'FAILED', note: 'The server restarted before this finished. Make the guide again.' };
 }
 
@@ -32,7 +35,7 @@ router.get('/', async (_req, res) => {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    res.json(guides.map(settle));
+    res.json(await Promise.all(guides.map(settle)));
   } catch {
     res.status(500).json({ error: 'Failed to load guides' });
   }
@@ -48,14 +51,19 @@ router.post('/', async (req, res) => {
   const userId: string = res.locals.userId;
   const busy = { error: 'One of your guides is still being made. Wait for it to finish.' };
   // Held between the checks and the insert, so parallel requests can't skip the limit.
-  const lock = `guide-start:${userId}`;
-  if ((await hit(lock, 30_000)).count > 1) return res.status(409).json(busy);
+  const lockKey = `guide-start:${userId}`;
+  try {
+    if (!(await lock(lockKey, 30_000))) return res.status(409).json(busy);
+  } catch {
+    // Without Redis there is no lock, and no queue either.
+    return res.status(503).json({ error: UNAVAILABLE });
+  }
   try {
     const today = await prisma.codeGuide.findMany({
       where: { userId, createdAt: { gt: new Date(Date.now() - 24 * 60 * 60_000) } },
       select: { ...LIST_FIELDS, deletedAt: true },
     });
-    if (today.map(settle).some((g) => !g.deletedAt && (g.status === 'READING' || g.status === 'EXPLAINING'))) {
+    if ((await Promise.all(today.map(settle))).some((g) => !g.deletedAt && (g.status === 'READING' || g.status === 'EXPLAINING'))) {
       return res.status(409).json(busy);
     }
     // Failed attempts cost nothing, so they don't count.
@@ -67,21 +75,22 @@ router.post('/', async (req, res) => {
     try {
       await queueGuide({ id: guide.id, ref });
     } catch (err) {
-      await prisma.codeGuide.update({
-        where: { id: guide.id },
+      // Matches only if no worker has claimed it. After this none can, even if the job did reach Redis.
+      const { count } = await prisma.codeGuide.updateMany({
+        where: { id: guide.id, status: 'READING', updatedAt: guide.updatedAt },
         data: { status: 'FAILED', note: 'The server couldn’t start this guide. Make it again in a moment.' },
       });
-      throw err;
+      if (count > 0) throw err;
     }
     res.status(201).json(guide);
   } catch (err) {
     log.error({ err }, 'could not start guide');
     if (err instanceof QueueDownError) {
-      return res.status(503).json({ error: 'Guides are unavailable right now. Try again in a moment.' });
+      return res.status(503).json({ error: UNAVAILABLE });
     }
     res.status(500).json({ error: 'Could not start the guide' });
   } finally {
-    await forget(lock);
+    await forget(lockKey);
   }
 });
 
@@ -92,7 +101,7 @@ router.get('/:id', async (req, res) => {
       select: { ...LIST_FIELDS, facts: true, explanation: true, filesRead: true },
     });
     if (!guide) return res.status(404).json({ error: 'Guide not found' });
-    res.json(settle(guide));
+    res.json(await settle(guide));
   } catch {
     res.status(500).json({ error: 'Failed to load the guide' });
   }

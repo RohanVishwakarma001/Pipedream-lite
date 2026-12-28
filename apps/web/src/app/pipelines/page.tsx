@@ -7,6 +7,7 @@ import { Plus, RotateCw } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { SPRING } from '@/lib/motion';
+import { useDeletes } from '@/hooks/useDeletes';
 import type { Pipeline } from '@/types';
 import {
   Button,
@@ -47,22 +48,18 @@ function summary(pipelines?: Pipeline[]) {
 }
 
 export default function PipelinesPage() {
-  const { data: pipelines, error, mutate } = useSWR<Pipeline[]>('pipelines', fetcher, {
+  const { data, error, mutate } = useSWR<Pipeline[]>('pipelines', fetcher, {
     refreshInterval: 10000,
   });
+  const { visible: pipelines, remove } = useDeletes(data, mutate, api.pipelines.delete);
   const [filter, setFilter] = useState('all');
   const [toDelete, setToDelete] = useState<Pipeline | null>(null);
 
   const [deleteError, setDeleteError] = useState('');
 
-  /** The row goes at once, and comes back if the server refuses. */
   const handleDelete = (target: Pipeline) => {
     setDeleteError('');
-    mutate(api.pipelines.delete(target.id), {
-      optimisticData: (list) => (list ?? []).filter((p) => p.id !== target.id),
-      populateCache: false,
-      rollbackOnError: true,
-    }).catch((e) => setDeleteError(`${target.name} wasn’t deleted. ${e?.message || 'Try again.'}`));
+    remove(target.id).catch((e) => setDeleteError(`${target.name} wasn’t deleted. ${e?.message || 'Try again.'}`));
   };
 
   if (error && !pipelines) {
@@ -129,7 +126,8 @@ export default function PipelinesPage() {
           </p>
         )}
 
-        {pipelines?.length !== 0 && (
+        {/* `data` still has a pipeline whose delete may fail, so its runs aren't lost from the stream. */}
+        {data?.length !== 0 && (
           <div className="flex flex-col gap-10">
             {/* On small screens the list comes first. */}
             <div className="order-2 lg:order-1">
@@ -194,7 +192,9 @@ export default function PipelinesPage() {
 
                   {pipelines && shown.length === 0 && (
                     <p className="px-4 py-12 text-center text-sm text-muted">
-                      {filter === 'failing'
+                      {pipelines.length === 0
+                        ? 'No pipelines left.'
+                        : filter === 'failing'
                         ? 'No pipeline failed on its last run.'
                         : filter === 'live'
                           ? 'Nothing is deployed yet. Open a pipeline and deploy it to go live.'
@@ -204,7 +204,7 @@ export default function PipelinesPage() {
                 </div>
               </section>
 
-              {pipelines && <ActivityStream pipelines={pipelines} />}
+              {data && <ActivityStream pipelines={data} />}
             </div>
           </div>
         )}
