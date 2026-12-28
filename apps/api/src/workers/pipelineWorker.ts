@@ -1,33 +1,23 @@
 import { Worker, Job } from 'bullmq';
+import { log } from '../lib/log';
+import { PIPELINE_QUEUE, type PipelineJobData } from '../lib/queue';
 import { redis } from '../lib/redis';
 import { prisma } from '../lib/prisma';
 import { executePipeline } from '../services/executionEngine';
-import type { PipelineNode, PipelineEdge, TriggerPayload } from '../types';
-
-export const PIPELINE_QUEUE = 'pipeline-runs';
-
-export interface PipelineJobData {
-  pipelineId: string;
-  versionId: string;
-  runId: string;
-  nodes: PipelineNode[];
-  edges: PipelineEdge[];
-  triggerPayload: TriggerPayload;
-}
 
 export function startPipelineWorker(): Worker {
   const worker = new Worker<PipelineJobData>(
     PIPELINE_QUEUE,
     async (job: Job<PipelineJobData>) => {
       const { pipelineId, versionId, runId, nodes, edges, triggerPayload } = job.data;
-      console.log(`[Worker] Starting pipeline run ${runId} for pipeline ${pipelineId}`);
+      const start = Date.now();
+      log.info({ runId, pipelineId }, 'run started');
 
       try {
         await executePipeline(pipelineId, versionId, runId, nodes, edges, triggerPayload);
-        console.log(`[Worker] Completed run ${runId}`);
+        log.info({ runId, pipelineId, ms: Date.now() - start }, 'run finished');
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[Worker] Run ${runId} failed:`, msg);
         await prisma.pipelineRun.update({
           where: { id: runId },
           data: { status: 'FAILED', finishedAt: new Date(), error: msg },
@@ -41,13 +31,11 @@ export function startPipelineWorker(): Worker {
     }
   );
 
-  worker.on('completed', (job) => {
-    console.log(`[Worker] Job ${job.id} completed`);
+  worker.on('error', (err) => {
+    // During an outage this fires on every retry; redis.ts has already logged it.
+    if (redis.status === 'ready') log.error({ err }, 'pipeline worker error');
   });
-
-  worker.on('failed', (job, err) => {
-    console.error(`[Worker] Job ${job?.id} failed:`, err.message);
-  });
+  worker.on('failed', (job, err) => log.error({ err, runId: job?.data.runId }, 'run crashed'));
 
   return worker;
 }

@@ -2,12 +2,10 @@
 
 import { motion } from 'framer-motion';
 import type { Pipeline } from '@/types';
-import { cn, successRate } from '@/lib/utils';
+import { cn, formatNumber, successRate } from '@/lib/utils';
 import { EASE } from '@/lib/motion';
 import { Spotlight, Stagger, StaggerItem } from '@/components/motion-primitives';
 import { SampleTag } from '@/components/ui/StatusBadge';
-
-const inr = new Intl.NumberFormat('en-IN');
 
 // The API has no task metering or latency percentiles yet (docs/BLUEPRINT.md, days 22-23).
 // These two tiles show the intended design and are tagged as samples on screen.
@@ -64,7 +62,7 @@ function RunsTile({ pipelines }: { pipelines?: Pipeline[] }) {
       <div className="flex items-end gap-6 pt-4">
         <div className="flex-shrink-0">
           <div className="data text-[34px] font-medium leading-none tracking-heading">
-            {pipelines ? inr.format(total) : '—'}
+            {pipelines ? formatNumber(total) : '—'}
           </div>
           <div className="mt-2.5 text-xs text-muted">
             {total > 0 ? (
@@ -89,7 +87,7 @@ function RunsTile({ pipelines }: { pipelines?: Pipeline[] }) {
                     className="block h-full origin-left rounded-sm bg-fg/70"
                   />
                 </span>
-                <span className="data w-10 text-right text-muted">{inr.format(p.runs)}</span>
+                <span className="data w-10 text-right text-muted">{formatNumber(p.runs)}</span>
               </li>
             ))}
           </ul>
@@ -106,8 +104,8 @@ function QuotaTile() {
   return (
     <Tile title="Task quota" aside={<SampleTag />}>
       <div className="data pt-4 text-[22px] font-medium leading-none tracking-heading">
-        {inr.format(used)}
-        <span className="text-faint"> / {inr.format(limit)} tasks</span>
+        {formatNumber(used)}
+        <span className="text-faint"> / {formatNumber(limit)} tasks</span>
       </div>
       <div aria-hidden className="mt-3.5 flex h-5 gap-[2px]">
         {Array.from({ length: ticks }, (_, i) => (

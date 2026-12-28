@@ -1,4 +1,6 @@
+import { format } from 'util';
 import vm from 'vm';
+import { log } from '../lib/log';
 
 export interface SandboxResult {
   output: unknown;
@@ -17,8 +19,8 @@ export function executeInSandbox(
     input,
     __result: undefined as unknown,
     console: {
-      log: (...args: unknown[]) => console.log('[Sandbox]', ...args),
-      error: (...args: unknown[]) => console.error('[Sandbox]', ...args),
+      log: (...args: unknown[]) => log.info({ source: 'sandbox' }, '%s', format(...args)),
+      error: (...args: unknown[]) => log.error({ source: 'sandbox' }, '%s', format(...args)),
     },
     JSON,
     Math,

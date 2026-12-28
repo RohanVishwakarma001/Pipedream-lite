@@ -72,7 +72,63 @@ describe('filters', () => {
     expect(() => one(v, 'phone_in')).toThrow('not a valid Indian mobile');
   });
 
-  it('formats money the Indian way', () => {
+  it.each([
+    ['+1 (415) 555-2671', 'phone', '14155552671'],
+    ['0044 20 7946 0958', 'phone', '442079460958'],
+    ['(415) 555-2671', 'phone:"US"', '14155552671'],
+    ['020 7946 0958', 'phone:"gb"', '442079460958'],
+    ['06 698 12345', 'phone:"IT"', '390669812345'], // Italy keeps its leading 0
+    ['+91 98765 43210', 'phone:"US"', '919876543210'], // its own country code wins
+  ])('phone normalises %s with %s', (v, f, want) => expect(one(v, f)).toBe(want));
+
+  it('phone rejects what it cannot place', () => {
+    expect(() => one('020 7946 0958', 'phone')).toThrow('has no country code');
+    expect(() => one('12345', 'phone:"US"')).toThrow('not a valid phone number');
+    expect(() => one('020 7946 0958', 'phone:"UK"')).toThrow('not a country code');
+  });
+
+  it('turns the smallest unit into money, whatever the currency', () => {
+    expect(one(1999, 'from_minor:"USD"')).toBe(19.99);
+    expect(one(1999, 'from_minor:"jpy"')).toBe(1999); // no decimals
+    expect(one(1999, 'from_minor:"KWD"')).toBe(1.999); // three
+    expect(one(50000, 'from_minor:"2"')).toBe(500);
+    expect(one(123450, 'from_minor:"USD" | money:"USD"')).toBe('$1,234.50');
+    expect(one(1235, 'money:"JPY"')).toBe('¥1,235');
+    expect(one(1234.5, 'money:"EUR":"de"')).toBe('1.234,50\u00a0€');
+    expect(() => one(1, 'money')).toThrow('not a currency code');
+    expect(() => one(1, 'money:"XYZ"')).toThrow('not a currency code');
+    expect(() => one(1, 'money:"USD":"xx"')).toThrow('not a known language');
+    expect(() => one('abc', 'money:"USD"')).toThrow('not a number');
+  });
+
+  it('reads a filter argument from the data, so one workflow can take several currencies', () => {
+    const order = { steps: { trigger: { total: 5000, currency: 'gbp', 'Time Zone': 'Asia/Tokyo' } } };
+    const f = 'steps.trigger.currency';
+    expect(resolveTemplates(`{{steps.trigger.total | from_minor:${f} | money:${f}}}`, order)).toBe('£50.00');
+    expect(resolveTemplates('{{steps.trigger.total | date:"HH:mm":steps.trigger["Time Zone"]}}', order)).toBe('10:23');
+    expect(() => resolveTemplates('{{steps.trigger.total | money:steps.trigger.nope}}', order))
+      .toThrow('No value found for {{steps.trigger.nope}}');
+    expect(resolveTemplates('{{steps.trigger.total | money:steps.trigger.nope}}', order, { missing: 'null' })).toBeNull();
+  });
+
+  it('formats dates in any time zone, with daylight saving', () => {
+    const f = 'date:"d MMM yyyy, HH:mm"';
+    expect(one(1767225600, f)).toBe('1 Jan 2026, 00:00'); // UTC unless told otherwise
+    expect(one(1767225600, `${f}:"America/New_York"`)).toBe('31 Dec 2025, 19:00');
+    expect(one('2026-07-01T12:00:00Z', `${f}:"America/New_York"`)).toBe('1 Jul 2026, 08:00');
+    // No offset: the text is already local time. Both sides of the US clock change on 8 March 2026.
+    expect(one('2026-03-08T01:30:00', `${f}:"America/New_York"`)).toBe('8 Mar 2026, 01:30');
+    expect(one('2026-03-08T03:30:00', `${f}:"America/New_York"`)).toBe('8 Mar 2026, 03:30');
+    expect(() => one(1767225600, `${f}:"Mars/Base"`)).toThrow('not a time zone');
+  });
+
+  it('writes month and day names in the asked language', () => {
+    expect(one('2026-12-29', 'date:"EEEE, d MMMM yyyy":"Europe/Madrid":"es"')).toBe('martes, 29 diciembre 2026');
+    expect(one('2026-12-29', 'date:"d MMMM":"Europe/Warsaw":"pl"')).toBe('29 grudnia');
+    expect(one('2026-12-29', 'date:"MMMM":"Europe/Warsaw":"pl"')).toBe('grudzień');
+  });
+
+  it('keeps the older Indian money filters working', () => {
     expect(t(`{{${p}.amount | paise_to_rupees | inr}}`)).toBe('₹1,23,456.00');
     expect(one(49950, 'paise_to_rupees')).toBe(499.5);
     expect(() => one('abc', 'inr')).toThrow('not a number');

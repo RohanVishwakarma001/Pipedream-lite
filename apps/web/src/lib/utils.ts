@@ -17,9 +17,23 @@ export function successRate(ok: number, total: number): number {
   return total > 0 ? Math.floor((ok / total) * 100) : 0;
 }
 
+/** The interface is in English, so numbers and dates are too, whatever the visitor's system says. */
+const LOCALE = 'en';
+
+const numbers = new Intl.NumberFormat(LOCALE);
+
+export function formatNumber(n: number): string {
+  return numbers.format(n);
+}
+
+/** Month as a word, because 03/04 is a different day in different countries. */
+export function formatDay(date: string | Date): string {
+  return new Date(date).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export function formatDate(date: string | Date | null | undefined): string {
   if (!date) return '—';
-  return new Date(date).toLocaleString('en-US', {
+  return new Date(date).toLocaleString(LOCALE, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

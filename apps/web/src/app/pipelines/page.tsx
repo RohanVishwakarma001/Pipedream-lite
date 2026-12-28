@@ -53,9 +53,16 @@ export default function PipelinesPage() {
   const [filter, setFilter] = useState('all');
   const [toDelete, setToDelete] = useState<Pipeline | null>(null);
 
-  const handleDelete = async (id: string) => {
-    await api.pipelines.delete(id);
-    mutate();
+  const [deleteError, setDeleteError] = useState('');
+
+  /** The row goes at once, and comes back if the server refuses. */
+  const handleDelete = (target: Pipeline) => {
+    setDeleteError('');
+    mutate(api.pipelines.delete(target.id), {
+      optimisticData: (list) => (list ?? []).filter((p) => p.id !== target.id),
+      populateCache: false,
+      rollbackOnError: true,
+    }).catch((e) => setDeleteError(`${target.name} wasn’t deleted. ${e?.message || 'Try again.'}`));
   };
 
   if (error && !pipelines) {
@@ -113,6 +120,12 @@ export default function PipelinesPage() {
         {error && (
           <p role="status" className="mb-3 rounded-lg border border-queued/30 bg-queued/10 px-3 py-2 text-sm text-queued-soft">
             The API stopped answering, so this may be out of date. Retrying.
+          </p>
+        )}
+
+        {deleteError && (
+          <p role="alert" className="mb-3 rounded-lg border border-failed/30 bg-failed/10 px-3 py-2 text-sm text-failed-soft">
+            {deleteError}
           </p>
         )}
 
@@ -203,7 +216,7 @@ export default function PipelinesPage() {
         body="Its versions and run history go too, and its webhook stops answering. This can’t be undone."
         confirmLabel="Delete pipeline"
         danger
-        onConfirm={() => handleDelete(toDelete!.id)}
+        onConfirm={() => handleDelete(toDelete!)}
         onClose={() => setToDelete(null)}
       />
     </div>

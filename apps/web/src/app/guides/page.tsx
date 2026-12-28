@@ -26,6 +26,18 @@ export default function GuidesPage() {
   const [error, setError] = useState('');
   const [toDelete, setToDelete] = useState<GuideSummary | null>(null);
 
+  const [deleteError, setDeleteError] = useState('');
+
+  /** The row goes at once, and comes back if the server refuses. */
+  const handleDelete = (target: GuideSummary) => {
+    setDeleteError('');
+    mutate(api.guides.delete(target.id).then(() => undefined), {
+      optimisticData: (list) => (list ?? []).filter((g) => g.id !== target.id),
+      populateCache: false,
+      rollbackOnError: true,
+    }).catch((e) => setDeleteError(`The ${target.repo} guide wasn’t deleted. ${e?.message || 'Try again.'}`));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -87,9 +99,29 @@ export default function GuidesPage() {
             </button>
           </p>
         )}
+        {deleteError && (
+          <p role="alert" className="mb-3 text-sm text-failed-soft">
+            {deleteError}
+          </p>
+        )}
+        {!(loadError && !guides) && <h2 className="mb-3 text-base font-semibold">Your guides</h2>}
+        {!guides && !loadError && (
+          <div role="status" aria-label="Loading your guides" className="border-t border-line">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex h-[49px] items-center gap-4 border-b border-line">
+                <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/[0.06]" />
+                <div className="h-3 w-16 animate-pulse rounded bg-white/[0.04]" />
+              </div>
+            ))}
+          </div>
+        )}
+        {guides?.length === 0 && (
+          <p className="border-t border-line py-8 text-sm text-muted">
+            No guides yet. Paste a link above to make your first.
+          </p>
+        )}
         {guides && guides.length > 0 && (
           <>
-            <h2 className="mb-3 text-base font-semibold">Your guides</h2>
             <ul className="border-t border-line">
               {guides.map((g) => (
                 <li key={g.id} className="flex items-center gap-2 border-b border-line">
@@ -126,10 +158,7 @@ export default function GuidesPage() {
         body="The repository itself isn’t touched. You can make the guide again later."
         confirmLabel="Delete guide"
         danger
-        onConfirm={async () => {
-          await api.guides.delete(toDelete!.id);
-          mutate();
-        }}
+        onConfirm={() => handleDelete(toDelete!)}
         onClose={() => setToDelete(null)}
       />
     </div>

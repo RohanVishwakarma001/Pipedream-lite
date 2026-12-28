@@ -11,19 +11,19 @@ import { NodeGlyph } from '@/components/ui/Monogram';
 
 const EXAMPLES = [
   {
-    name: 'Razorpay payment → WhatsApp confirmation',
+    name: 'Stripe payment → WhatsApp confirmation',
     description:
-      'When payment.captured arrives, send the order_confirmed_hi template to the customer on WhatsApp.',
-    tags: 'razorpay, whatsapp, orders',
+      'When payment_intent.succeeded arrives, send the order_confirmed template to the customer on WhatsApp.',
+    tags: 'stripe, whatsapp, orders',
   },
   {
-    name: 'Shopify COD order → Shiprocket AWB',
-    description: 'Create a shipment and air waybill for each cash-on-delivery order under ₹5,000.',
-    tags: 'shopify, shiprocket, cod',
+    name: 'Shopify order → Shippo label',
+    description: 'Buy a shipping label for each paid order under $200, and post larger ones to Slack to check by hand.',
+    tags: 'shopify, shippo, shipping',
   },
   {
     name: 'Failed payment → Slack alert',
-    description: 'Post payment.failed events to the payments channel with the order ID and error reason.',
+    description: 'Post payment_intent.payment_failed events to the payments channel with the order ID and error reason.',
     tags: 'slack, payments, alerts',
   },
 ];
@@ -95,7 +95,7 @@ export default function NewPipelinePage() {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Razorpay payment → WhatsApp confirmation"
+                placeholder="Stripe payment → WhatsApp confirmation"
                 className="field h-10"
               />
             </div>
@@ -123,7 +123,7 @@ export default function NewPipelinePage() {
                 type="text"
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
-                placeholder="razorpay, whatsapp, orders"
+                placeholder="stripe, whatsapp, orders"
                 className="field h-10"
               />
             </div>

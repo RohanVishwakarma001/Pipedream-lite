@@ -5,8 +5,28 @@ import { dependencyNames } from '../src/services/codeGuide/facts';
 import { selectFiles } from '../src/services/codeGuide/select';
 import { startTestDatabase } from './support';
 
-vi.mock('bullmq', () => ({ Queue: class {}, Worker: class {} }));
-vi.mock('../src/lib/redis', () => ({ redis: {} }));
+// Guides are built as soon as they are queued.
+vi.mock('bullmq', () => ({
+  Queue: class {
+    on() {}
+    async add(_name: string, job: any) {
+      const { buildGuide } = await import('../src/services/codeGuide');
+      void buildGuide(job.id, job.ref);
+    }
+  },
+  Worker: class {},
+}));
+// Counting fails, as it does when Redis is down, so these tests also cover the in-process fallback.
+vi.mock('../src/lib/redis', () => ({
+  redis: {},
+  failFastRedis: {
+    status: 'ready',
+    multi() {
+      throw new Error('down');
+    },
+    del: async () => 0,
+  },
+}));
 
 const ORIGIN = 'http://localhost:3000';
 const SHA = 'a'.repeat(40);
@@ -48,7 +68,13 @@ const fakeFetch: typeof fetch = async (input, init) => {
   }
   if (!url.pathname.startsWith('/repos/acme/shop')) return json({}, 404);
   const rest = url.pathname.slice('/repos/acme/shop'.length);
-  if (rest === '') return json({ private: isPrivate, owner: { login: 'acme' }, name: 'shop', default_branch: 'main' });
+  if (rest === '') return json({ private: isPrivate, owner: { login: 'acme' }, name: 'shop', default_branch: 'main', stargazers_count: 42, topics: ['shop'] });
+  // The guide has to survive without the extras, so this one always fails.
+  if (rest === '/releases/latest') return json({}, 404);
+  if (rest.startsWith('/contributors')) return json([{ login: 'asha', contributions: 7 }]);
+  if (rest.startsWith('/commits?') || rest === '/commits') {
+    return json([{ sha: SHA, author: null, commit: { message: 'Add orders\n\nDetails', author: { name: 'Asha', email: 'asha@private.example' } } }]);
+  }
   if (rest.startsWith('/commits/')) return json({ sha: SHA, commit: { committer: { date: '2026-12-01T00:00:00Z' } } });
   if (rest === '/languages') return json({ JavaScript: 90, Shell: 10 });
   return json({ truncated: false, tree: Object.entries(FILES).map(([path, t]) => ({ path, type: 'blob', mode: '100644', size: t.length })) });
@@ -60,6 +86,14 @@ const EXPLANATION = {
   summary: 'A shop.',
   architecture: 'One Express process.',
   flow: [{ title: 'Starts', detail: 'Runs.', files: ['src/index.js', 'src/made-up.js'] }],
+  flowchart: {
+    nodes: [
+      { id: 'a', label: 'Request', kind: 'start', files: ['src/index.js', 'src/made-up.js'] },
+      { id: 'b', label: 'Save order', kind: 'data', files: [] },
+      { id: 'alone', label: 'Not connected', kind: 'step', files: [] },
+    ],
+    edges: [{ from: 'a', to: 'b', label: '' }, { from: 'a', to: 'ghost', label: '' }, { from: 'b', to: 'b', label: '' }],
+  },
   components: [{ name: 'Orders', role: 'Takes orders.', uses: ['Orders', 'Ghost'], files: ['src/orders.js'] }],
   readingOrder: [{ path: 'src/index.js', why: 'Start here.' }, { path: 'nope.js', why: 'Made up.' }],
   terms: [],
@@ -220,6 +254,19 @@ describe('guides', () => {
     expect(guide.facts.commands.map((c: any) => c.command)).toEqual(['pnpm install', 'pnpm run dev']);
     expect(guide.facts.settings.map((s: any) => s.name)).toEqual(['DATABASE_URL', 'STRIPE_KEY']);
     expect(guide.facts.entryPoints).toEqual(['src/index.js']);
+    expect(guide.facts.repo).toMatchObject({
+      stars: 42, topics: ['shop'], release: null, contributors: [{ login: 'asha', commits: 7 }],
+      commits: [{ title: 'Add orders', author: 'Asha' }],
+    });
+    expect(JSON.stringify(guide)).not.toContain('asha@private.example');
+    expect(guide.facts.map.links).toEqual([{ from: 'src/index.js', to: 'src/orders.js', count: 1 }]);
+    expect(guide.explanation.flowchart).toEqual({
+      nodes: [
+        { id: 'a', label: 'Request', kind: 'start', files: ['src/index.js'] },
+        { id: 'b', label: 'Save order', kind: 'data', files: [] },
+      ],
+      edges: [{ from: 'a', to: 'b', label: '' }],
+    });
     expect(guide.explanation.flow[0].files).toEqual(['src/index.js']);
     expect(guide.explanation.components[0].uses).toEqual([]);
     expect(guide.explanation.readingOrder.map((r: any) => r.path)).toEqual(['src/index.js']);
@@ -233,6 +280,19 @@ describe('guides', () => {
     expect(JSON.stringify(prompts)).not.toContain('real:secret');
     // Values from the example file stay out of the saved facts too.
     expect(JSON.stringify(guide)).not.toContain('sk_test_123');
+  });
+
+  it('draws the map from more files than the AI is given', async () => {
+    const many = Array.from({ length: 140 }, (_, i) => `src/part${i}/thing.js`);
+    for (const path of many) FILES[path] = "require('../orders')";
+    try {
+      const guide = await make(await newUser());
+      expect(guide.facts.map.filesRead).toBe(142);
+      expect(guide.filesRead.length).toBeLessThanOrEqual(120);
+      expect(JSON.stringify(prompts).split('<file path=').length - 1).toBe(guide.filesRead.length);
+    } finally {
+      for (const path of many) delete FILES[path];
+    }
   });
 
   it('treats a private repository as missing, even if the server could read it', async () => {

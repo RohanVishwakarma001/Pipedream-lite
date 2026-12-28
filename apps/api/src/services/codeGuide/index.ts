@@ -1,9 +1,10 @@
 import { ANTHROPIC_API_KEY } from '../../lib/env';
+import { log } from '../../lib/log';
 import { prisma } from '../../lib/prisma';
 import { explain } from './explain';
 import { collectFacts } from './facts';
 import { fetchFiles, fetchSnapshot, GuideError, type RepoRef } from './github';
-import { selectFiles } from './select';
+import { FOR_FACTS, selectFiles } from './select';
 
 /** Longer than any real run. Past this, the server must have restarted partway through. */
 export const STALE_MS = 12 * 60_000;
@@ -16,8 +17,10 @@ export async function buildGuide(id: string, ref: RepoRef): Promise<void> {
 
   try {
     const snap = await fetchSnapshot(ref);
-    const contents = await fetchFiles(snap, selectFiles(snap.files, snap.repo));
-    const facts = collectFacts(snap, contents);
+    const forAi = new Set(selectFiles(snap.files, snap.repo));
+    const all = await fetchFiles(snap, [...new Set([...forAi, ...selectFiles(snap.files, snap.repo, FOR_FACTS)])]);
+    const facts = collectFacts(snap, all);
+    const contents = new Map([...all].filter(([path]) => forAi.has(path)));
     const found = { owner: snap.owner, repo: snap.repo, facts: facts as never };
 
     if (!ANTHROPIC_API_KEY) {
@@ -35,10 +38,10 @@ export async function buildGuide(id: string, ref: RepoRef): Promise<void> {
       await save({ status: 'READY', note: err.message });
     }
   } catch (err) {
-    if (!(err instanceof GuideError)) console.error('[Guide] Failed:', err);
+    if (!(err instanceof GuideError)) log.error({ err, guideId: id }, 'guide failed');
     await save({
       status: 'FAILED',
       note: err instanceof GuideError ? err.message : 'Something went wrong while reading that repository.',
-    }).catch((e) => console.error('[Guide] Could not save the failure:', e));
+    }).catch((e) => log.error({ err: e, guideId: id }, 'could not save guide failure'));
   }
 }

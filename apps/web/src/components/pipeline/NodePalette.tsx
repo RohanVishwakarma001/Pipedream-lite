@@ -18,7 +18,7 @@ export const NODE_DEFINITIONS = [
     type: 'http_request',
     label: 'HTTP Request',
     category: 'Actions',
-    description: 'Call WhatsApp, Shiprocket or any API',
+    description: 'Call WhatsApp, Shippo or any API',
     defaultConfig: { httpMethod: 'GET', url: '', timeout: 10000, retries: 0 },
   },
   {

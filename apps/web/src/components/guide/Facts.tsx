@@ -9,15 +9,6 @@ export function Facts({ facts }: { facts: GuideFacts }) {
   return (
     <>
       <Section id="stack" title="Built with">
-        {facts.languages.length > 0 && (
-          <p className="data mb-5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            {facts.languages.map((l) => (
-              <span key={l.name}>
-                {l.name} <span className="text-faint">{l.percent}%</span>
-              </span>
-            ))}
-          </p>
-        )}
         {categories.length > 0 ? (
           <dl>
             {categories.map((c) => (

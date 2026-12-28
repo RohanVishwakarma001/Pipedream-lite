@@ -4,12 +4,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Trash2 } from 'lucide-react';
 import type { Pipeline } from '@/types';
-import { copyToClipboard, formatDuration, getWebhookUrl, successRate, timeAgo } from '@/lib/utils';
+import { copyToClipboard, formatDuration, formatNumber, getWebhookUrl, successRate, timeAgo } from '@/lib/utils';
 import { Button, CopyGlyph, Spotlight } from '@/components/motion-primitives';
 import { NodeGlyph } from '@/components/ui/Monogram';
 import { DeployBadge, StatusBadge } from '@/components/ui/StatusBadge';
 
-const inr = new Intl.NumberFormat('en-IN');
 
 export function PipelineRow({
   pipeline,
@@ -66,7 +65,7 @@ export function PipelineRow({
               </span>
             )}
             <span>
-              <span className="data text-muted">{inr.format(runs)}</span> {runs === 1 ? 'run' : 'runs'}
+              <span className="data text-muted">{formatNumber(runs)}</span> {runs === 1 ? 'run' : 'runs'}
             </span>
             {pipeline.successCount !== undefined && runs > 0 && (
               <span>

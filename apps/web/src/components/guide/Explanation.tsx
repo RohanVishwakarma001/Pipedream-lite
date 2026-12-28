@@ -1,9 +1,13 @@
 import type { GuideExplanation } from '@/types';
+import dynamic from 'next/dynamic';
+import { ChartLoading } from './parts';
 import { FileLink, Files, Section, type Repo } from './parts';
+
+const FlowChart = dynamic(() => import('./FlowChart').then((m) => m.FlowChart), { ssr: false, loading: ChartLoading });
 
 const prose = 'max-w-[68ch] text-[15px] leading-7 text-muted';
 
-export function Explanation({ repo, data }: { repo: Repo; data: GuideExplanation }) {
+export function Explanation({ repo, data, children }: { repo: Repo; data: GuideExplanation; children?: React.ReactNode }) {
   return (
     <>
       <Section id="what" title="What it is">
@@ -13,6 +17,11 @@ export function Explanation({ repo, data }: { repo: Repo; data: GuideExplanation
 
       {data.flow.length > 0 && (
         <Section id="how" title="How it works">
+          {data.flowchart && data.flowchart.nodes.length > 1 && (
+            <div className="mb-6">
+              <FlowChart repo={repo} data={data.flowchart} />
+            </div>
+          )}
           <ol className="relative space-y-7 before:absolute before:bottom-3 before:left-[11px] before:top-3 before:w-px before:bg-line-strong">
             {data.flow.map((s, i) => (
               <li key={i} className="relative pl-10">
@@ -27,6 +36,8 @@ export function Explanation({ repo, data }: { repo: Repo; data: GuideExplanation
           </ol>
         </Section>
       )}
+
+      {children}
 
       {data.components.length > 0 && (
         <Section id="parts" title="The parts">

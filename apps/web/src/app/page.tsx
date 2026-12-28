@@ -8,10 +8,10 @@ import { NodeGlyph } from '@/components/ui/Monogram';
 const REPO = 'https://github.com/RohanVishwakarma001/Pipedream-lite';
 
 const SERVICES = [
-  { name: 'Razorpay', starts: 'Payment captured, refund processed', does: 'Look up a payment, create a refund' },
+  { name: 'Stripe', starts: 'Payment succeeded, charge refunded', does: 'Look up a payment, create a refund' },
   { name: 'Shopify', starts: 'Order created, order cancelled', does: 'Tag an order, adjust stock' },
   { name: 'WhatsApp', starts: 'Not yet', does: 'Send an approved template message' },
-  { name: 'Shiprocket', starts: 'Tracking update', does: 'Create an order, request a pickup' },
+  { name: 'Shippo', starts: 'Tracking update', does: 'Compare rates, buy a label' },
   { name: 'Slack', starts: 'Not yet', does: 'Post to a channel' },
 ];
 
@@ -69,7 +69,7 @@ export default function LandingPage() {
               >
                 Payment in.
                 <br />
-                WhatsApp sent.
+                Message sent.
                 <br />
                 Parcel booked.
               </h1>
@@ -108,7 +108,8 @@ export default function LandingPage() {
               <h2 className={h2}>If it has an API, it fits</h2>
               <p className="mt-4 max-w-[44ch] text-base leading-7 text-muted">
                 Pipelines start from a webhook and call other services over HTTP, using your own API
-                keys. These are common ones. There are no one-click connectors yet.
+                keys. These are common ones. The payment and delivery services in your country work the
+                same way if they have an API. There are no one-click connectors yet.
               </p>
             </div>
             <table className="w-full text-left text-sm">

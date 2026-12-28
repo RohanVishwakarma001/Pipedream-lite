@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { pgTable, pgEnum, text, uuid, integer, boolean, jsonb, timestamp, date,
-  index, uniqueIndex, unique, primaryKey, foreignKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
+  index, uniqueIndex, unique, check, primaryKey, foreignKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { v7 as uuidv7 } from 'uuid';
 import type { Graph } from '@app/core';
 
@@ -34,10 +34,15 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   plan: planEnum('plan').notNull().default('free'),
-  gstin: text('gstin'), // for B2B tax invoices
-  razorpaySubscriptionId: text('razorpay_subscription_id').unique(),
+  taxId: text('tax_id'), // VAT, GST or sales tax number, for business invoices
+  billingProvider: text('billing_provider'), // who charges this customer: 'stripe', 'razorpay', …
+  billingSubscriptionId: text('billing_subscription_id'),
   createdAt: createdAt(), updatedAt: updatedAt(),
-});
+}, (t) => [
+  unique('workspaces_billing_uq').on(t.billingProvider, t.billingSubscriptionId),
+  // NULLs count as different, so a subscription without a provider would slip past the unique rule.
+  check('workspaces_billing_ck', sql`(${t.billingProvider} is null) = (${t.billingSubscriptionId} is null)`),
+]);
 
 export const workspaceMembers = pgTable('workspace_members', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
@@ -50,7 +55,7 @@ export const workspaceMembers = pgTable('workspace_members', {
 export const connections = pgTable('connections', {
   id: id(),
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-  provider: text('provider').notNull(), // 'whatsapp_cloud', 'shiprocket', …
+  provider: text('provider').notNull(), // 'whatsapp_cloud', 'shippo', …
   name: text('name').notNull(),
   externalAccountId: text('external_account_id'), // shop domain, WABA id
   secretEnc: text('secret_enc').notNull(), // "k1.iv.tag.ciphertext"
@@ -180,7 +185,7 @@ export const executionStepLogs = pgTable('execution_step_logs', {
 
 export const usagePeriods = pgTable('usage_periods', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-  periodStart: date('period_start').notNull(), // billing-cycle start, IST
+  periodStart: date('period_start').notNull(), // billing-cycle start, UTC
   tasksUsed: integer('tasks_used').notNull().default(0),
   tasksLimit: integer('tasks_limit').notNull(),
 }, (t) => [primaryKey({ columns: [t.workspaceId, t.periodStart] })]);

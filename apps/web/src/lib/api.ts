@@ -6,10 +6,16 @@ function handleSignedOut(res: Response) {
   window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
 }
 
+/** Long enough for a slow connection, short enough that a button never spins for ever. */
+const TIMEOUT_MS = 30_000;
+
 async function req<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     ...options,
+  }).catch((err) => {
+    throw err?.name === 'TimeoutError' ? new Error('The server took too long to answer. Try again.') : err;
   });
   if (!res.ok) {
     handleSignedOut(res);

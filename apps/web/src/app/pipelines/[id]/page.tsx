@@ -45,11 +45,11 @@ const PipelineCanvas = dynamic(
 );
 
 const SAMPLE_PAYLOAD = `{
-  "event": "payment.captured",
+  "event": "order.paid",
   "order_id": "ORD-88241",
-  "amount": 1499,
-  "currency": "INR",
-  "customer": "Ananya Iyer"
+  "amount": 84.5,
+  "currency": "USD",
+  "customer": "Alex Morgan"
 }`;
 
 function Loading() {
@@ -583,6 +583,14 @@ function PipelineEditor({ id }: { id: string }) {
                   <p className="px-4 py-4 text-center text-xs text-muted">
                     No runs yet. Send a test payload to start one.
                   </p>
+                )}
+                {runsData?.runs?.length > 0 && (
+                  <Link
+                    href={`/pipelines/${id}/logs`}
+                    className="flex h-9 items-center rounded-md px-2.5 text-xs text-muted transition-colors duration-150 ease-swift hover:bg-white/[0.04] hover:text-fg"
+                  >
+                    See all <span className="data mx-1">{runsData.total}</span> {runsData.total === 1 ? 'run' : 'runs'}
+                  </Link>
                 )}
               </div>
 

@@ -6,7 +6,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Pipedream-lite: visual webhook pipelines',
   description:
-    'Wire Razorpay, WhatsApp, Shiprocket and your own APIs together. Draw the flow, deploy it, and read every run.',
+    'Connect Stripe, Shopify, WhatsApp and your own APIs. Draw the flow, deploy it, and read every run.',
 };
 
 export const viewport: Viewport = { themeColor: '#09090B', colorScheme: 'dark' };

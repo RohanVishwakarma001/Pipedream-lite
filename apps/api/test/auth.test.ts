@@ -8,13 +8,14 @@ import { startTestDatabase } from './support';
 const queued = vi.hoisted(() => [] as unknown[]);
 vi.mock('bullmq', () => ({
   Queue: class {
+    on() {}
     async add(_name: string, job: unknown) {
       queued.push(job);
     }
   },
   Worker: class {},
 }));
-vi.mock('../src/lib/redis', () => ({ redis: {} }));
+vi.mock('ioredis', async () => ({ default: (await import('./fakeRedis')).default }));
 
 const ORIGIN = 'http://localhost:3000';
 let base: string;
@@ -99,6 +100,24 @@ describe('accounts', () => {
     const account = await prisma.account.findFirstOrThrow({ where: { user: { email: 'asha@example.com' } } });
     expect(account.password).toBeTruthy();
     expect(account.password).not.toContain(PASSWORD);
+    expect(account.password).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+  });
+
+  it('accepts a password hashed before Argon2id, and upgrades it at login', async () => {
+    await signUp('old@example.com');
+    const where = { user: { email: 'old@example.com' } };
+    const { hashPassword: scrypt } = await import('better-auth/crypto');
+    await prisma.account.updateMany({ where, data: { password: await scrypt(PASSWORD) } });
+    const login = (password: string) =>
+      call('/api/auth/sign-in/email', { body: { email: 'old@example.com', password } }).then((r) => r.status);
+    const stored = async () => (await prisma.account.findFirstOrThrow({ where })).password;
+
+    expect(await login('not the password')).toBe(401);
+    expect(await stored()).not.toContain('argon2id');
+    expect(await login(PASSWORD)).toBe(200);
+    expect(await stored()).toContain('$argon2id$');
+    expect(await login(PASSWORD)).toBe(200);
+    expect(await login('not the password')).toBe(401);
   });
 
   it('gives the same answer for a wrong password and an unknown email', async () => {

@@ -1,20 +1,19 @@
 import { Router } from 'express';
-import { Queue } from 'bullmq';
 import { prisma } from '../lib/prisma';
-import { redis } from '../lib/redis';
+import { log } from '../lib/log';
+import { QueueDownError, startRun } from '../lib/queue';
 import { hasCycle } from '../services/cycleDetection';
 import { exportToNodeScript } from '../services/exportService';
-import { PIPELINE_QUEUE } from '../workers/pipelineWorker';
+import { forgetWebhook } from './webhooks';
 import type { PipelineNode, PipelineEdge, TriggerPayload } from '../types';
-import { requireUser } from '../lib/session';
+import { limitUser, requireUser } from '../lib/session';
 import { z } from 'zod';
 
 const router = Router();
-const pipelineQueue = new Queue(PIPELINE_QUEUE, { connection: redis });
 
 // Every route below needs a signed-in user, and every :id must be that user's own pipeline.
 // Someone else's pipeline is a 404, so the API never confirms that it exists.
-router.use(requireUser);
+router.use(requireUser, limitUser);
 router.param('id', async (_req, res, next, id) => {
   try {
     const owned = await prisma.pipeline.findFirst({
@@ -63,24 +62,33 @@ router.get('/', async (req, res) => {
       },
       orderBy: { updatedAt: 'desc' },
     });
+    const ids = pipelines.map((p) => p.id);
 
-    const enriched = await Promise.all(
-      pipelines.map(async (p) => {
-        const lastRun = await prisma.pipelineRun.findFirst({
-          where: { pipelineId: p.id },
-          orderBy: { startedAt: 'desc' },
-          select: { status: true, startedAt: true, durationMs: true },
-        });
+    // Two queries for the whole list, however many pipelines there are.
+    const [lastRuns, successes] = await Promise.all([
+      prisma.$queryRaw<Array<{ pipelineId: string; status: string; startedAt: Date; durationMs: number | null }>>`
+        SELECT r.* FROM unnest(${ids}::text[]) AS p(id)
+        CROSS JOIN LATERAL (
+          SELECT "pipelineId", status::text AS status, "startedAt", "durationMs"
+          FROM "PipelineRun" WHERE "pipelineId" = p.id
+          ORDER BY "startedAt" DESC LIMIT 1
+        ) r`,
+      prisma.pipelineRun.groupBy({
+        by: ['pipelineId'],
+        where: { pipelineId: { in: ids }, status: 'SUCCESS' },
+        _count: true,
+      }),
+    ]);
+    const lastRunOf = new Map(lastRuns.map(({ pipelineId, ...run }) => [pipelineId, run]));
+    const successesOf = new Map(successes.map((s) => [s.pipelineId, s._count]));
 
-        const successCount = await prisma.pipelineRun.count({
-          where: { pipelineId: p.id, status: 'SUCCESS' },
-        });
-
-        return { ...p, lastRun, successCount };
-      })
+    res.json(
+      pipelines.map((p) => ({
+        ...p,
+        lastRun: lastRunOf.get(p.id) ?? null,
+        successCount: successesOf.get(p.id) ?? 0,
+      }))
     );
-
-    res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch pipelines' });
   }
@@ -182,7 +190,8 @@ router.put('/:id', async (req, res) => {
 // DELETE /pipelines/:id
 router.delete('/:id', async (req, res) => {
   try {
-    await prisma.pipeline.delete({ where: { id: req.params.id } });
+    const { webhookKey } = await prisma.pipeline.delete({ where: { id: req.params.id } });
+    await forgetWebhook(webhookKey);
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'Failed to delete pipeline' });
@@ -221,6 +230,7 @@ router.post('/:id/deploy', async (req, res) => {
         data: { isDeployed: true, activeVersionId: version.id },
       }),
     ]);
+    await forgetWebhook(pipeline.webhookKey);
 
     res.json({
       ok: true,
@@ -240,7 +250,7 @@ router.post('/:id/rollback/:versionId', async (req, res) => {
     });
     if (!version) return res.status(404).json({ error: 'Version not found' });
 
-    await prisma.$transaction([
+    const [, , { webhookKey }] = await prisma.$transaction([
       prisma.pipelineVersion.updateMany({
         where: { pipelineId: req.params.id },
         data: { isActive: false },
@@ -254,6 +264,7 @@ router.post('/:id/rollback/:versionId', async (req, res) => {
         data: { activeVersionId: version.id },
       }),
     ]);
+    await forgetWebhook(webhookKey);
 
     res.json({ ok: true, rolledBackTo: version.version });
   } catch {
@@ -267,7 +278,11 @@ router.get('/:id/versions', async (req, res) => {
     const versions = await prisma.pipelineVersion.findMany({
       where: { pipelineId: req.params.id },
       orderBy: { version: 'desc' },
-      include: { _count: { select: { runs: true } } },
+      // Without the graphs: they can be large, and the version list doesn't show them.
+      select: {
+        id: true, pipelineId: true, version: true, isActive: true, deployedAt: true, createdAt: true,
+        _count: { select: { runs: true } },
+      },
     });
     res.json(versions);
   } catch {
@@ -278,8 +293,8 @@ router.get('/:id/versions', async (req, res) => {
 // GET /pipelines/:id/runs
 router.get('/:id/runs', async (req, res) => {
   try {
-    const page = parseInt(String(req.query.page || '1'));
-    const limit = parseInt(String(req.query.limit || '20'));
+    const page = Math.min(1_000_000, Math.max(1, parseInt(String(req.query.page)) || 1));
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit)) || 20));
     const skip = (page - 1) * limit;
 
     const [runs, total] = await Promise.all([
@@ -336,26 +351,13 @@ router.post('/:id/test', async (req, res) => {
       timestamp: new Date().toISOString(),
     };
 
-    const run = await prisma.pipelineRun.create({
-      data: {
-        pipelineId: pipeline.id,
-        versionId: version.id,
-        status: 'RUNNING',
-        trigger: testPayload as never,
-      },
-    });
-
-    await pipelineQueue.add('run', {
-      pipelineId: pipeline.id,
-      versionId: version.id,
-      runId: run.id,
-      nodes: version.nodes as unknown as PipelineNode[],
-      edges: version.edges as unknown as PipelineEdge[],
-      triggerPayload: testPayload,
-    });
-
-    res.json({ runId: run.id, status: 'queued' });
-  } catch {
+    const runId = await startRun(version, testPayload);
+    res.json({ runId, status: 'queued' });
+  } catch (err) {
+    if (err instanceof QueueDownError) {
+      return res.status(503).json({ error: 'The job queue is unavailable. Try again in a moment.' });
+    }
+    log.error({ err }, 'could not start test run');
     res.status(500).json({ error: 'Failed to run test' });
   }
 });

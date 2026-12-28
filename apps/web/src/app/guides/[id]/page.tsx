@@ -1,32 +1,57 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import { ExternalLink, Loader2, RotateCw } from 'lucide-react';
 import { api } from '@/lib/api';
+import { cn, formatDay, formatNumber } from '@/lib/utils';
 import type { Guide } from '@/types';
 import { Button } from '@/components/motion-primitives';
 import { Explanation } from '@/components/guide/Explanation';
 import { Facts } from '@/components/guide/Facts';
-import { FileLink } from '@/components/guide/parts';
+import { ChartLoading, FileLink, Section } from '@/components/guide/parts';
+import { Activity, Stats, Surface } from '@/components/guide/Surface';
 import { isRunning } from '@/components/guide/status';
+
+const CodeMap = dynamic(() => import('@/components/guide/CodeMap').then((m) => m.CodeMap), { ssr: false, loading: ChartLoading });
 
 /** The page's sections, in order. Only those with something in them are listed. */
 function contents({ facts, explanation: e }: Guide): Array<[id: string, label: string]> {
   const all: Array<[string, string, unknown]> = [
     ['what', 'What it is', e],
     ['how', 'How it works', e?.flow.length],
+    ['map', 'Code map', facts?.map],
     ['parts', 'The parts', e?.components.length],
     ['read', 'Read these first', e?.readingOrder.length],
     ['watch', 'Watch out for', e?.watchOuts.length],
     ['terms', 'Project terms', e?.terms.length],
+    ['routes', 'Pages and endpoints', facts?.routes?.length],
+    ['models', 'Data it stores', facts?.models?.length],
     ['stack', 'Built with', facts],
     ['folders', 'Folders', facts?.folders.length],
     ['run', 'Run it', facts && facts.commands.length + facts.settings.length],
     ['docs', 'Its own docs', facts?.docs.length],
+    ['activity', 'Activity', facts?.repo.commits?.length || facts?.repo.contributors?.length || facts?.repo.release],
   ];
   return all.filter(([, , shown]) => shown).map(([id, label]) => [id, label]);
+}
+
+/** The section being read: the last one whose top has passed the upper part of the window. */
+function useCurrentSection(ids: string) {
+  const [current, setCurrent] = useState('');
+  useEffect(() => {
+    const update = () => {
+      const passed = ids.split(' ').filter((id) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) < 160);
+      setCurrent(passed[passed.length - 1] ?? ids.split(' ')[0]);
+    };
+    update();
+    // The app shell scrolls, not the window, so listen on the way down.
+    document.addEventListener('scroll', update, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', update, { capture: true });
+  }, [ids]);
+  return current;
 }
 
 export default function GuidePage({ params }: { params: { id: string } }) {
@@ -41,6 +66,9 @@ export default function GuidePage({ params }: { params: { id: string } }) {
   useEffect(() => {
     if (guide) document.title = `${guide.owner}/${guide.repo} guide · Pipedream-lite`;
   }, [guide]);
+
+  const sections = guide ? contents(guide) : [];
+  const current = useCurrentSection(sections.map(([id]) => id).join(' '));
 
   const redo = async () => {
     setRedoing(true);
@@ -77,9 +105,14 @@ export default function GuidePage({ params }: { params: { id: string } }) {
 
   const { facts, explanation } = guide;
   const repo = facts?.repo;
+  const codeMap = facts?.map && repo && (
+    <Section id="map" title="Code map">
+      <CodeMap repo={repo} map={facts.map} />
+    </Section>
+  );
 
   return (
-    <div className="mx-auto max-w-[1080px] px-4 pb-24 pt-10 sm:px-6 sm:pt-14">
+    <div className="mx-auto max-w-[1240px] px-4 pb-24 pt-10 sm:px-6 sm:pt-14">
       <header className="pb-10">
         <h1 className="break-words text-[32px] font-semibold leading-[1.1] sm:text-[42px]">
           <span className="text-muted">{guide.owner}/</span>
@@ -97,15 +130,12 @@ export default function GuidePage({ params }: { params: { id: string } }) {
           </a>
           {facts && repo && (
             <>
-              <span>
-                {facts.incomplete && 'Over '}
-                {facts.fileCount.toLocaleString('en-IN')} files
-              </span>
+              {repo.archived && <span className="text-queued-soft">Archived, so no longer maintained</span>}
               {repo.license && <span>{repo.license}</span>}
               <span>
                 At commit <span className="data">{repo.commit.slice(0, 7)}</span>
                 {repo.committedAt &&
-                  `, ${new Date(repo.committedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+                  `, ${formatDay(repo.committedAt)}`}
               </span>
             </>
           )}
@@ -122,6 +152,8 @@ export default function GuidePage({ params }: { params: { id: string } }) {
           </p>
         )}
 
+        {facts && <Stats facts={facts} />}
+
         <div role="status">
           {isRunning(guide) && (
             <div className="panel mt-8 flex items-start gap-3 p-4">
@@ -137,6 +169,11 @@ export default function GuidePage({ params }: { params: { id: string } }) {
                 </p>
               </div>
             </div>
+          )}
+          {guide.status === 'READY' && facts && facts.map === undefined && (
+            <p className="mt-8 text-sm text-muted">
+              This guide was made before charts were added. Choose “Make it again” to get them.
+            </p>
           )}
           {guide.note && (
             <div className="panel mt-8 p-4 text-sm">
@@ -158,14 +195,22 @@ export default function GuidePage({ params }: { params: { id: string } }) {
       </header>
 
       {facts && repo && (
-        <div className="grid gap-x-14 lg:grid-cols-[minmax(0,1fr)_180px]">
+        <div className="grid gap-x-14 xl:grid-cols-[minmax(0,1fr)_180px]">
           <div className="min-w-0 space-y-12">
-            {explanation && <Explanation repo={repo} data={explanation} />}
+            {explanation ? (
+              <Explanation repo={repo} data={explanation}>
+                {codeMap}
+              </Explanation>
+            ) : (
+              codeMap
+            )}
+            <Surface facts={facts} />
             <Facts facts={facts} />
+            <Activity repo={repo} />
             {explanation && (
               <details className="border-t border-line pt-6 text-sm text-muted">
                 <summary className="cursor-pointer rounded leading-6">
-                  AI wrote the explanation from {guide.filesRead.length} of {facts.fileCount.toLocaleString('en-IN')}{' '}
+                  AI wrote the explanation from {guide.filesRead.length} of {formatNumber(facts.fileCount)}{' '}
                   files, so check the code before relying on a detail. Show the files
                 </summary>
                 <div className="mt-4 flex flex-col items-start gap-1.5">
@@ -176,13 +221,17 @@ export default function GuidePage({ params }: { params: { id: string } }) {
               </details>
             )}
           </div>
-          <nav aria-label="On this page" className="hidden lg:block">
+          <nav aria-label="On this page" className="hidden xl:block">
             <ul className="sticky top-20 space-y-0.5 border-l border-line text-sm">
-              {contents(guide).map(([id, label]) => (
+              {sections.map(([id, label]) => (
                 <li key={id}>
                   <a
                     href={`#${id}`}
-                    className="block rounded py-1 pl-4 text-muted transition-colors duration-150 ease-swift hover:text-fg"
+                    aria-current={current === id ? 'true' : undefined}
+                    className={cn(
+                      'block rounded py-1 pl-4 transition-colors duration-150 ease-swift hover:text-fg',
+                      current === id ? 'text-fg' : 'text-muted'
+                    )}
                   >
                     {label}
                   </a>

@@ -42,6 +42,9 @@ module.exports = {
         overlay:
           'inset 0 1px 0 0 rgba(255,255,255,0.06), 0 24px 48px -12px rgba(0,0,0,0.7)',
       },
+      // Opacity only: a transform would break sticky and fixed children.
+      keyframes: { 'page-in': { from: { opacity: '0' } } },
+      animation: { 'page-in': 'page-in 180ms cubic-bezier(0.22, 1, 0.36, 1)' },
       transitionTimingFunction: { swift: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     },
   },

@@ -141,6 +141,21 @@ export interface GuideSummary {
   createdAt: string;
 }
 
+export interface GuideCodeMap {
+  groups: Array<{ id: string; files: string[]; entry: boolean }>;
+  links: Array<{ from: string; to: string; count: number }>;
+  services: Array<{ name: string; category: string; usedBy: string[] }>;
+  hubs: Array<{ path: string; usedBy: number }>;
+  filesRead: number;
+  hiddenLinks: number;
+}
+
+export interface GuideFlowchart {
+  nodes: Array<{ id: string; label: string; kind: 'start' | 'step' | 'decision' | 'data' | 'external' | 'end'; files: string[] }>;
+  edges: Array<{ from: string; to: string; label: string }>;
+}
+
+/** Optional fields are missing from guides made before they existed. */
 export interface GuideFacts {
   repo: {
     owner: string;
@@ -151,8 +166,21 @@ export interface GuideFacts {
     branch: string;
     commit: string;
     committedAt: string | null;
+    stars?: number;
+    forks?: number;
+    openIssues?: number;
+    topics?: string[];
+    createdAt?: string | null;
+    archived?: boolean;
+    contributors?: Array<{ login: string; commits: number }>;
+    commits?: Array<{ sha: string; title: string; author: string | null; date: string | null }>;
+    release?: { tag: string; publishedAt: string | null } | null;
   };
   fileCount: number;
+  testCount?: number;
+  map?: GuideCodeMap | null;
+  routes?: Array<{ method: string; route: string; path: string }>;
+  models?: Array<{ name: string; path: string; links: string[] }>;
   incomplete: boolean;
   languages: Array<{ name: string; percent: number }>;
   stack: Array<{ name: string; category: string; path: string }>;
@@ -166,6 +194,7 @@ export interface GuideFacts {
 export interface GuideExplanation {
   summary: string;
   architecture: string;
+  flowchart?: GuideFlowchart;
   flow: Array<{ title: string; detail: string; files: string[] }>;
   components: Array<{ name: string; role: string; uses: string[]; files: string[] }>;
   readingOrder: Array<{ path: string; why: string }>;

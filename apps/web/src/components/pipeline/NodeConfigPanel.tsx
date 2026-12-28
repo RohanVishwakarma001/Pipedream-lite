@@ -288,7 +288,7 @@ export function NodeConfigPanel({ node, onClose, onUpdate, onDelete }: Props) {
               <Input
                 value={cfg.url || ''}
                 onChange={(v) => update('url', v)}
-                placeholder="https://apiv2.shiprocket.in/v1/external/orders/create/adhoc"
+                placeholder="https://api.goshippo.com/transactions"
               />
             </Field>
             <Field label="Headers, one per line">
