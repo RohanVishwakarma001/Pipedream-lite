@@ -157,6 +157,46 @@ describe('webhooks', () => {
     expect(await steps(runId)).toBe(1);
   });
 
+  it('never gives up on a claimed run, even if it was claimed in the millisecond it was created', async () => {
+    const { claimRun } = await import('../src/lib/queue');
+    const p = await deployed();
+    // Created ahead of the database's clock, so a claim that only wrote the current time could match it.
+    const createdAt = new Date(Date.now() + 60_000);
+    const create = prisma.pipelineRun.create.bind(prisma.pipelineRun);
+    const spy = vi
+      .spyOn(prisma.pipelineRun, 'create')
+      .mockImplementationOnce(((args: any) => create({ ...args, data: { ...args.data, startedAt: createdAt } })) as never);
+    // A worker claims the run and is still working when the queue's answer is lost.
+    queue.onAdd = async (job) => {
+      expect(await claimRun(job.runId)).toBe(true);
+      throw new Error('Command timed out');
+    };
+    const res = await call(`/webhook/${p.webhookKey}`, { body: {} });
+    queue.onAdd = null;
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    const run = await prisma.pipelineRun.findUniqueOrThrow({ where: { id: (await res.json()).runId } });
+    expect(run.status).toBe('RUNNING');
+    expect(run.startedAt.getTime()).toBe(createdAt.getTime() + 1);
+
+    const { claimGuide } = await import('../src/lib/queue');
+    const { id: userId } = await prisma.user.findFirstOrThrow();
+    const guide = await prisma.codeGuide.create({ data: { userId, owner: 'a', repo: 'b', updatedAt: createdAt } });
+    expect(await claimGuide(guide.id)).toBe(true);
+    const after = await prisma.codeGuide.findUniqueOrThrow({ where: { id: guide.id } });
+    expect(after.updatedAt.getTime()).toBe(createdAt.getTime() + 1);
+    await prisma.codeGuide.delete({ where: { id: guide.id } });
+  });
+
+  it('records when a run started, in UTC', async () => {
+    const { claimRun } = await import('../src/lib/queue');
+    const p = await deployed();
+    const { runId } = await (await call(`/webhook/${p.webhookKey}`, { body: {} })).json();
+    await claimRun(runId);
+    const { startedAt } = await prisma.pipelineRun.findUniqueOrThrow({ where: { id: runId } });
+    expect(Math.abs(Date.now() - startedAt.getTime())).toBeLessThan(5_000);
+  });
+
   it('queues the first run again if the server stopped before queueing it', async () => {
     const p = await deployed();
     const send = () => call(`/webhook/${p.webhookKey}`, { body: { a: 1 }, headers: { 'idempotency-key': 'crash' } });

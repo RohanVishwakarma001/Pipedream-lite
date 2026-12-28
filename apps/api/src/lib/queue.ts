@@ -76,12 +76,25 @@ const enqueueRun = (runId: string, version: Version, triggerPayload: TriggerPayl
     )
   );
 
-/** Called by the worker first. False means the run was given up on or has already finished. */
+/**
+ * Called by the worker first. False means the run was given up on or has already finished.
+ * The time always moves on, even if this happens in the millisecond the run was created or the clocks
+ * disagree, because `startRun` compares it to tell whether a worker got there first.
+ */
 export async function claimRun(runId: string): Promise<boolean> {
-  const { count } = await prisma.pipelineRun.updateMany({
-    where: { id: runId, status: 'RUNNING' },
-    data: { startedAt: new Date() },
-  });
+  const count = await prisma.$executeRaw`
+    UPDATE "PipelineRun"
+    SET "startedAt" = GREATEST(now() AT TIME ZONE 'UTC', "startedAt" + interval '1 millisecond')
+    WHERE id = ${runId} AND status = 'RUNNING'`;
+  return count > 0;
+}
+
+/** The same for a guide. False also if it was deleted. */
+export async function claimGuide(id: string): Promise<boolean> {
+  const count = await prisma.$executeRaw`
+    UPDATE "CodeGuide"
+    SET "updatedAt" = GREATEST(now() AT TIME ZONE 'UTC', "updatedAt" + interval '1 millisecond')
+    WHERE id = ${id} AND status = 'READING' AND "deletedAt" IS NULL`;
   return count > 0;
 }
 

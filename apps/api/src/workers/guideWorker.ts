@@ -1,17 +1,11 @@
 import { Worker, type Job } from 'bullmq';
 import { log } from '../lib/log';
-import { GUIDE_QUEUE, type GuideJobData } from '../lib/queue';
-import { prisma } from '../lib/prisma';
+import { claimGuide, GUIDE_QUEUE, type GuideJobData } from '../lib/queue';
 import { redis } from '../lib/redis';
 import { buildGuide } from '../services/codeGuide';
 
 export async function runGuideJob({ data }: Pick<Job<GuideJobData>, 'data'>) {
-  // Claims the guide. No match means it was deleted, or the server gave up on queueing it.
-  const { count } = await prisma.codeGuide.updateMany({
-    where: { id: data.id, status: 'READING', deletedAt: null },
-    data: { updatedAt: new Date() },
-  });
-  if (count > 0) await buildGuide(data.id, data.ref);
+  if (await claimGuide(data.id)) await buildGuide(data.id, data.ref);
 }
 
 export function startGuideWorker(): Worker {
