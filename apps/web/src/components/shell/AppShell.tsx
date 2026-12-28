@@ -146,6 +146,15 @@ function Shell({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
+            {/* A new tab, so reading the docs doesn't lose unsaved changes in the editor. */}
+            <Link
+              href="/docs"
+              target="_blank"
+              aria-label="Docs, opens in a new tab"
+              className="flex h-8 items-center rounded-md px-2 text-sm text-muted transition-colors duration-150 ease-swift hover:text-fg"
+            >
+              Docs
+            </Link>
             <Button
               onClick={() => setPaletteOpen(true)}
               aria-label="Open command palette"
