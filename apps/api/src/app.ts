@@ -6,6 +6,7 @@ import { CLIENT_URL } from './lib/env';
 import { setClientIp } from './lib/loginLimits';
 import { requireUser } from './lib/session';
 import { issueTicket } from './lib/ticket';
+import guidesRouter from './routes/guides';
 import pipelinesRouter from './routes/pipelines';
 import webhooksRouter from './routes/webhooks';
 
@@ -29,6 +30,7 @@ export function createApp() {
     res.set('Cache-Control', 'no-store').json({ ticket: issueTicket(res.locals.userId) });
   });
   app.use('/api/pipelines', pipelinesRouter);
+  app.use('/api/guides', guidesRouter);
   app.use('/webhook', webhooksRouter);
 
   app.use((_req, res) => {

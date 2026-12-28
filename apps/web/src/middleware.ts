@@ -15,4 +15,4 @@ export function middleware(req: NextRequest) {
   return NextResponse.redirect(login);
 }
 
-export const config = { matcher: ['/pipelines/:path*'] };
+export const config = { matcher: ['/pipelines/:path*', '/guides/:path*'] };

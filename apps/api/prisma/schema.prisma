@@ -20,6 +20,7 @@ model User {
   sessions      Session[]
   accounts      Account[]
   pipelines     Pipeline[]
+  codeGuides    CodeGuide[]
 }
 
 model Session {
@@ -134,6 +135,35 @@ model NodeExecution {
   durationMs Int?
 
   run        PipelineRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+}
+
+/// A newcomer's guide to one GitHub repository at one commit.
+model CodeGuide {
+  id          String      @id @default(cuid())
+  userId      String
+  owner       String
+  repo        String
+  status      GuideStatus @default(READING)
+  facts       Json?
+  /// Written by AI. Null if AI is off or didn't finish; `note` says which.
+  explanation Json?
+  filesRead   String[]    @default([])
+  note        String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  /// Deleted guides keep an empty row so they still count towards the daily allowance.
+  deletedAt   DateTime?
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+enum GuideStatus {
+  READING
+  EXPLAINING
+  READY
+  FAILED
 }
 
 enum RunStatus {

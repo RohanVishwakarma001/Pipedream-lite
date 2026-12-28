@@ -1,3 +1,5 @@
+import type { Guide, GuideSummary } from '@/types';
+
 /** Requests go to this site and next.config.js forwards them, so the session cookie is sent. */
 function handleSignedOut(res: Response) {
   if (res.status !== 401) return;
@@ -18,6 +20,12 @@ async function req<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  guides: {
+    list: () => req<GuideSummary[]>('/api/guides'),
+    get: (id: string) => req<Guide>(`/api/guides/${id}`),
+    create: (url: string) => req<GuideSummary>('/api/guides', { method: 'POST', body: JSON.stringify({ url }) }),
+    delete: (id: string) => req<{ success: true }>(`/api/guides/${id}`, { method: 'DELETE' }),
+  },
   pipelines: {
     list: () => req<any[]>('/api/pipelines'),
     get: (id: string) => req<any>(`/api/pipelines/${id}`),

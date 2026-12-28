@@ -19,3 +19,12 @@ export const AUTH_SECRET = authSecret();
 
 /** Set SIGNUPS_ENABLED=false to stop new accounts. Existing ones can still log in. */
 export const SIGNUPS_ENABLED = process.env.SIGNUPS_ENABLED !== 'false';
+
+/** Turns on the AI half of codebase guides. Without it, guides still list the facts. */
+export const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || undefined;
+
+/** Optional. Raises GitHub's limit from 60 requests an hour to 5,000. */
+export const GITHUB_TOKEN = process.env.GITHUB_TOKEN || undefined;
+
+/** Each guide costs money when AI is on, so every account gets a daily allowance. */
+export const GUIDES_PER_DAY = Math.max(1, Number(process.env.GUIDES_PER_DAY) || 10);

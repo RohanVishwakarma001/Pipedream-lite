@@ -40,6 +40,9 @@ export async function startTestDatabase() {
   process.env.CLIENT_URL = 'http://localhost:3000';
   process.env.BETTER_AUTH_SECRET = 'test-secret-that-is-at-least-32-characters';
   process.env.SIGNUPS_ENABLED = 'true';
+  // Set, but empty: otherwise a developer's own .env would be used, and tests could spend real money.
+  process.env.ANTHROPIC_API_KEY = '';
+  process.env.GITHUB_TOKEN = '';
 
   const prismaCli = require.resolve('prisma/build/index.js');
   execFileSync(process.execPath, [prismaCli, 'db', 'push', '--skip-generate'], {
